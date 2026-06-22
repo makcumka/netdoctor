@@ -23,8 +23,12 @@ func (d *ProxyDetector) Detect(state *models.NetworkState) models.ProxyState {
 		iptablesDump = state.Metadata["nat_table"] + state.Metadata["mangle_table"]
 	}
 
-	hasXrayChain := strings.Contains(iptablesDump, "XRAY") || strings.Contains(iptablesDump, "V2RAY")
-	hasClashChain := strings.Contains(iptablesDump, "CLASH")
+	ssOutput := strings.ToLower(state.Metadata["ss_output"])
+
+	hasXrayChain := strings.Contains(iptablesDump, "XRAY") || strings.Contains(iptablesDump, "V2RAY") || strings.Contains(ssOutput, "xray") || strings.Contains(ssOutput, "v2ray")
+	hasClashChain := strings.Contains(iptablesDump, "CLASH") || strings.Contains(ssOutput, "clash")
+	hasSingBox := strings.Contains(iptablesDump, "SING-BOX") || strings.Contains(ssOutput, "sing-box")
+	hasSquid := strings.Contains(ssOutput, "squid") || strings.Contains(ssOutput, "3proxy")
 
 	proxy.HasRedirect = strings.Contains(iptablesDump, "-j REDIRECT")
 	proxy.HasTPROXY = strings.Contains(iptablesDump, "-j TPROXY")
@@ -46,10 +50,14 @@ func (d *ProxyDetector) Detect(state *models.NetworkState) models.ProxyState {
 		proxy.InterceptPorts = append(proxy.InterceptPorts, port)
 	}
 
-	if hasXrayChain {
-		proxy.SuspectedProxy = "xray"
+	if hasSingBox {
+		proxy.SuspectedProxy = "sing-box"
+	} else if hasXrayChain {
+		proxy.SuspectedProxy = "xray/v2ray"
 	} else if hasClashChain {
 		proxy.SuspectedProxy = "clash"
+	} else if hasSquid {
+		proxy.SuspectedProxy = "squid/3proxy"
 	} else if proxy.HasRedirect || proxy.HasTPROXY {
 		proxy.SuspectedProxy = "unknown (transparent)"
 	}

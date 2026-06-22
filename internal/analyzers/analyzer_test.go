@@ -1,10 +1,10 @@
 package analyzers
 
 import (
-"context"
-"testing"
+	"context"
+	"testing"
 
-"github.com/maxim/netdoctor/pkg/models"
+	"github.com/maxim/netdoctor/pkg/models"
 )
 
 func TestDiagnosticAnalyzer_Analyze(t *testing.T) {
@@ -44,7 +44,7 @@ func TestDiagnosticAnalyzer_Analyze(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-results := analyzer.Analyze(context.Background(), &tt.state)
+			results := analyzer.Analyze(context.Background(), &tt.state)
 
 			for checkName, expectedStatus := range tt.expectedChecks {
 				found := false

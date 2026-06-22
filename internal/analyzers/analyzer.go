@@ -78,14 +78,24 @@ func (a *DiagnosticAnalyzer) Analyze(ctx context.Context, state *models.NetworkS
 		if state.VPN.DefaultRouteViaVPN {
 			mode = "Full"
 		}
-		iface := "Unknown"
+
+		info := []string{}
 		if len(state.VPN.Interfaces) > 0 {
-			iface = state.VPN.Interfaces[0]
+			info = append(info, fmt.Sprintf("interfaces: %s", strings.Join(state.VPN.Interfaces, ", ")))
 		}
+		if len(state.VPN.Daemons) > 0 {
+			info = append(info, fmt.Sprintf("daemons: %s", strings.Join(state.VPN.Daemons, ", ")))
+		}
+
+		details := "Unknown"
+		if len(info) > 0 {
+			details = strings.Join(info, " | ")
+		}
+
 		results = append(results, models.CheckResult{
 			Name:     "VPN Status",
 			Status:   models.StatusOK,
-			Message:  fmt.Sprintf("VPN Active on interface %s (Mode: %s Tunnel).", iface, mode),
+			Message:  fmt.Sprintf("VPN Active [%s] (Mode: %s Tunnel).", details, mode),
 			Severity: 0,
 		})
 	}
@@ -292,43 +302,6 @@ func (a *DiagnosticAnalyzer) Analyze(ctx context.Context, state *models.NetworkS
 		})
 	}
 
-	// 8. VPN Detection
-	vpnActive := false
-	vpnType := ""
-	if ifaces, ok := state.Interfaces["parsed"].(map[string][]string); ok {
-		for name := range ifaces {
-			if strings.HasPrefix(name, "tun") || strings.HasPrefix(name, "wg") || strings.HasPrefix(name, "ppp") {
-				vpnActive = true
-				vpnType = name
-				break
-			}
-		}
-	}
-
-	if vpnActive {
-		// Detect Tunnel Mode
-		isFullTunnel := false
-		for _, iface := range defaultIfaces {
-			if iface == vpnType {
-				isFullTunnel = true
-				break
-			}
-		}
-
-		msg := "VPN detected in Split Tunnel mode"
-		if isFullTunnel {
-			msg = "VPN detected in Full Tunnel mode (intercepting all traffic)"
-		}
-
-		results = append(results, models.CheckResult{
-			Name:     "VPN Status",
-			Status:   models.StatusOK,
-			Message:  msg,
-			Details:  map[string]interface{}{"iface": vpnType, "full_tunnel": isFullTunnel},
-			Severity: 0,
-		})
-	}
-
 	// 9. Firewall Analysis
 	if state.Firewall.Enabled {
 		if state.Firewall.HasTProxy || state.Firewall.HasRedirects {
@@ -347,6 +320,38 @@ func (a *DiagnosticAnalyzer) Analyze(ctx context.Context, state *models.NetworkS
 				Severity: 0,
 			})
 		}
+	}
+
+	// 10. DPI Analysis
+	dpiDetected := false
+	if state.DPI.SNIBlocking {
+		dpiDetected = true
+		results = append(results, models.CheckResult{
+			ID:       "DPI_SNI_BLOCK",
+			Name:     "DPI Restrictions",
+			Status:   models.StatusError,
+			Message:  "SNI blocking detected (unable to reach restricted domains while others work)",
+			Severity: 3,
+		})
+	}
+	if state.DPI.TCP1620Block {
+		dpiDetected = true
+		results = append(results, models.CheckResult{
+			ID:       "DPI_TCP_1620",
+			Name:     "DPI Restrictions",
+			Status:   models.StatusError,
+			Message:  "TCP 16-20 protocol whitelisting detected (garbage data causes instant RST)",
+			Severity: 4,
+		})
+	}
+
+	if !dpiDetected {
+		results = append(results, models.CheckResult{
+			Name:     "DPI Restrictions",
+			Status:   models.StatusOK,
+			Message:  "No active DPI filtering detected on standard tests",
+			Severity: 0,
+		})
 	}
 
 	return results

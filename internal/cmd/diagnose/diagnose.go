@@ -1,14 +1,14 @@
 package diagnose
 
 import (
-"context"
-"fmt"
-"log/slog"
-"time"
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
 
-"github.com/maxim/netdoctor/internal/executors"
-"github.com/maxim/netdoctor/internal/netdoctor"
-"github.com/spf13/cobra"
+	"github.com/maxim/netdoctor/internal/executors"
+	"github.com/maxim/netdoctor/internal/netdoctor"
+	"github.com/spf13/cobra"
 )
 
 type CommandOptions struct {

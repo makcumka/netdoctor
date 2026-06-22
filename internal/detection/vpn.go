@@ -17,7 +17,17 @@ func NewVPNDetector() *VPNDetector {
 func (d *VPNDetector) Detect(state *models.NetworkState) models.VPNState {
 	vpn := models.VPNState{
 		Interfaces: []string{},
+		Daemons:    []string{},
 		Mode:       "None",
+	}
+
+	ssOutput := strings.ToLower(state.Metadata["ss_output"])
+	vpnDaemons := []string{"wireguard", "openvpn", "tailscaled", "zerotier", "charon", "anyconnect", "forticlientssl"}
+	for _, d := range vpnDaemons {
+		if strings.Contains(ssOutput, d) {
+			vpn.Daemons = append(vpn.Daemons, d)
+			vpn.IsActive = true
+		}
 	}
 
 	// 1. Find VPN interfaces (tun, wg, tap)
@@ -57,8 +67,9 @@ func (d *VPNDetector) Detect(state *models.NetworkState) models.VPNState {
 		}
 	}
 
-	vpn.IsActive = vpn.IsActive && vpnHasRoute
-	vpn.DefaultRouteViaVPN = defaultViaVPN
+	if vpnHasRoute {
+		vpn.DefaultRouteViaVPN = defaultViaVPN
+	}
 
 	if vpn.IsActive {
 		if defaultViaVPN {

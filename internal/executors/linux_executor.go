@@ -46,10 +46,11 @@ func (e *LinuxExecutor) Execute(ctx context.Context, fixName string, args []stri
 	case "FlushIptables":
 		tables := []string{"filter", "nat", "mangle"}
 		for _, t := range tables {
-			if err := e.runCommand(ctx, "iptables", "-t", t, "-F"); err != nil {
-				return err
-			}
+			// We ignore errors here in case iptables is not installed or table is missing
+			_ = e.runCommand(ctx, "iptables", "-t", t, "-F")
 		}
+		// Also try to flush nftables
+		_ = e.runCommand(ctx, "nft", "flush", "ruleset")
 		return nil
 	default:
 		return fmt.Errorf("unknown fix: %s", fixName)
@@ -81,7 +82,7 @@ func (e *LinuxExecutor) getCommandString(fixName string, args []string) string {
 			return fmt.Sprintf("ip link set %s down && ip link set %s up", args[0], args[0])
 		}
 	case "FlushIptables":
-		return "iptables -F (all tables)"
+		return "iptables -F (all tables) && nft flush ruleset"
 	}
 	return "unknown"
 }

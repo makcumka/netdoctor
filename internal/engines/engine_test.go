@@ -1,10 +1,10 @@
 package engines
 
 import (
-"context"
-"testing"
+	"context"
+	"testing"
 
-"github.com/maxim/netdoctor/pkg/models"
+	"github.com/maxim/netdoctor/pkg/models"
 )
 
 func TestDiagnosticEngine_Diagnose(t *testing.T) {
@@ -58,7 +58,7 @@ func TestDiagnosticEngine_Diagnose(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-diagnosis := engine.Diagnose(context.Background(), tt.results)
+			diagnosis := engine.Diagnose(context.Background(), tt.results)
 
 			if diagnosis.PrimaryCause.RootCause != tt.expectedRootCause {
 				t.Errorf("%s: expected cause %q, got %q", tt.name, tt.expectedRootCause, diagnosis.PrimaryCause.RootCause)

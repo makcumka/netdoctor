@@ -29,6 +29,24 @@ func NewDiagnosticEngine() *DiagnosticEngine {
 	return &DiagnosticEngine{
 		Rules: []Rule{
 			{
+				ID:     "DPI_RESTRICTIONS",
+				Name:   "Active DPI Censorship Detected",
+				Weight: 20.0,
+				Condition: func(curr []models.CheckResult) (bool, []string) {
+					evidence := []string{}
+					hasDPI := false
+					for _, r := range curr {
+						if r.ID == "DPI_SNI_BLOCK" || r.ID == "DPI_TCP_1620" {
+							hasDPI = true
+							evidence = append(evidence, r.Message)
+						}
+					}
+					return hasDPI, evidence
+				},
+				RootCause:      "Your ISP or a middlebox is using Deep Packet Inspection to actively filter or block your traffic (e.g. SNI or Protocol Whitelisting).",
+				FixSuggestions: []string{"Use stealth VPN/proxy protocols (V2Ray, Xray, Shadowsocks)", "Use DPI bypass tools like GoodbyeDPI or Zapret"},
+			},
+			{
 				ID:     "TRANSPARENT_PROXY_LOOP",
 				Name:   "Transparent Proxy Loop",
 				Weight: 15.0,

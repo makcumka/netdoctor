@@ -22,7 +22,14 @@ type NetworkState struct {
 	Proxy        ProxyState             `json:"proxy"`
 	Routing      RoutingState           `json:"routing"`
 	System       SystemState            `json:"system"`
+	DPI          DPIState               `json:"dpi"`
 	Metadata     map[string]string      `json:"metadata,omitempty"`
+}
+
+// DPIState describes the status of Deep Packet Inspection checks.
+type DPIState struct {
+	TCP1620Block bool `json:"tcp_1620_block"` // Protocol whitelist block (TCP 16-20)
+	SNIBlocking  bool `json:"sni_blocking"`   // SNI specific blocking
 }
 
 // DNSConfiguration holds DNS-related settings and status.
@@ -34,9 +41,9 @@ type DNSConfiguration struct {
 	Options    map[string]interface{} `json:"options,omitempty"`
 }
 
-// VPNState describes the status and configuration of VPN tunnels.
 type VPNState struct {
 	Interfaces         []string `json:"interfaces"` // e.g., ["tun0", "wg0"]
+	Daemons            []string `json:"daemons"`    // e.g., ["openvpn", "tailscaled"]
 	IsActive           bool     `json:"is_active"`
 	DefaultRouteViaVPN bool     `json:"default_route_via_vpn"`
 	SplitTunnel        bool     `json:"split_tunnel"`
