@@ -11,8 +11,8 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -35,4 +35,4 @@ jobs:
       - name: Shell syntax
         run: bash -n scripts/integration-netns.sh
       - name: Network namespace integration
-        run: sudo ./scripts/integration-netns.sh  # script immediately re-enters a private network namespace
+        run: ./scripts/integration-netns.sh  # rootless unshare; helpers are prebuilt before network isolation

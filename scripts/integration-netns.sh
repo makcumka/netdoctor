@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Always prefer a private network namespace so the harness never adds test addresses to
-# the caller's real namespace. Ordinary users also get a private user namespace that grants
-# CAP_NET_ADMIN/CAP_NET_RAW only inside the test sandbox.
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+# Build protocol test helpers before entering the network namespace. A network-isolated
+# namespace must never need to download a Go toolchain or modules just to start fixtures.
 if [[ ${NETDOCTOR_IN_NETNS:-0} != 1 ]]; then
-  if ! command -v unshare >/dev/null 2>&1; then
-    echo "integration-netns.sh requires util-linux unshare" >&2
-    exit 1
-  fi
+  for cmd in unshare go; do
+    command -v "$cmd" >/dev/null || { echo "integration-netns.sh requires $cmd" >&2; exit 1; }
+  done
+  HELPER_DIR=$(mktemp -d)
+  trap 'rm -rf "$HELPER_DIR"' EXIT
+  (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/h3server" ./internal/testsupport/h3server)
+  (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/wgfixture" ./internal/testsupport/wgfixture)
   if [[ ${EUID} -eq 0 ]]; then
-    exec unshare -n env NETDOCTOR_IN_NETNS=1 bash "$0" "$@"
+    exec unshare -n env NETDOCTOR_IN_NETNS=1 NETDOCTOR_HELPER_DIR="$HELPER_DIR" bash "$0" "$@"
   fi
-  exec unshare -Urn env NETDOCTOR_IN_NETNS=1 bash "$0" "$@"
+  exec unshare -Urn env NETDOCTOR_IN_NETNS=1 NETDOCTOR_HELPER_DIR="$HELPER_DIR" bash "$0" "$@"
 fi
 
-for cmd in ip python3 openssl go; do
+for cmd in ip python3 openssl; do
   command -v "$cmd" >/dev/null || { echo "missing dependency: $cmd" >&2; exit 1; }
 done
 
-ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+HELPER_DIR=${NETDOCTOR_HELPER_DIR:?missing prebuilt integration helper directory}
+[[ -x "$HELPER_DIR/h3server" && -x "$HELPER_DIR/wgfixture" ]] || { echo "prebuilt integration helpers are missing" >&2; exit 1; }
+
 BIN="$ROOT_DIR/netdoctor"
 [[ -x "$BIN" ]] || { echo "build $BIN first (make build)" >&2; exit 1; }
 
@@ -34,7 +40,7 @@ cleanup() {
   [[ -n "$H3_PID" ]] && kill "$H3_PID" 2>/dev/null
   [[ -n "$WG1_PID" ]] && kill "$WG1_PID" 2>/dev/null
   [[ -n "$WG2_PID" ]] && kill "$WG2_PID" 2>/dev/null
-  rm -rf "$TMP"
+  rm -rf "$TMP" "$HELPER_DIR"
 }
 trap cleanup EXIT
 
@@ -147,9 +153,7 @@ for t in threads: t.start()
 while True: time.sleep(60)
 PY
 
-(cd "$ROOT_DIR" && go build -o "$TMP/h3server" ./internal/testsupport/h3server)
-(cd "$ROOT_DIR" && go build -o "$TMP/wgfixture" ./internal/testsupport/wgfixture)
-"$TMP/wgfixture" gen "$TMP/wgkeys"
+"$HELPER_DIR/wgfixture" gen "$TMP/wgkeys"
 WG1PUB=$(tr -d '\r\n' < "$TMP/wgkeys/server1.pub")
 WG2PUB=$(tr -d '\r\n' < "$TMP/wgkeys/server2.pub")
 
@@ -189,11 +193,11 @@ JSON
 
 python3 "$TMP/server.py" "$TMP/server.crt" "$TMP/server.key" &
 SERVER_PID=$!
-"$TMP/h3server" "$TMP/server.crt" "$TMP/server.key" 443 10.203.0.11 10.203.0.12 10.203.0.13 10.203.0.14 &
+"$HELPER_DIR/h3server" "$TMP/server.crt" "$TMP/server.key" 443 10.203.0.11 10.203.0.12 10.203.0.13 10.203.0.14 &
 H3_PID=$!
-"$TMP/wgfixture" serve "$TMP/wgkeys/server1.key" "$TMP/wgkeys/client.pub" netdoctor-wg1 51820 &
+"$HELPER_DIR/wgfixture" serve "$TMP/wgkeys/server1.key" "$TMP/wgkeys/client.pub" netdoctor-wg1 51820 &
 WG1_PID=$!
-"$TMP/wgfixture" serve "$TMP/wgkeys/server2.key" "$TMP/wgkeys/client.pub" netdoctor-wg2 51821 &
+"$HELPER_DIR/wgfixture" serve "$TMP/wgkeys/server2.key" "$TMP/wgkeys/client.pub" netdoctor-wg2 51821 &
 WG2_PID=$!
 sleep 0.5
 
