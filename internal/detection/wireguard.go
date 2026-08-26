@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 	"golang.org/x/sys/unix"
 	wgconn "golang.zx2c4.com/wireguard/conn"
@@ -189,6 +190,10 @@ func wireGuardHandshakeCompleted(uapi string) bool {
 }
 
 func (d *DPIDetector) analyzeWireGuard(state *models.DPIState) {
+	d.analyzeWireGuardWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeWireGuardWithContext(ctx context.Context, state *models.DPIState) {
 	if len(state.WireGuardProbes) < 2 {
 		return
 	}
@@ -212,12 +217,12 @@ func (d *DPIDetector) analyzeWireGuard(state *models.DPIState) {
 	}
 	state.WireGuardProbeReliable = len(endpoints) >= 2 && baselineOK == len(state.WireGuardProbes)
 	if state.WireGuardProbeReliable && handshakeOK == len(state.WireGuardProbes) {
-		state.Evidence = append(state.Evidence, fmt.Sprintf("Authenticated WireGuard Noise IK handshakes succeeded 3/3 on %d independent controls; blanket WireGuard blocking is not supported.", len(state.WireGuardProbes)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "Authenticated WireGuard Noise IK handshakes succeeded 3/3 on %d independent controls; blanket WireGuard blocking is not supported.", "Аутентифицированные WireGuard Noise IK handshake успешны 3/3 на %d независимых контролях; общая блокировка WireGuard не подтверждается.", len(state.WireGuardProbes)))
 		return
 	}
 	if state.WireGuardProbeReliable && failed == len(state.WireGuardProbes) {
 		state.WireGuardHandshakeImpairment = true
-		state.Evidence = append(state.Evidence, fmt.Sprintf("Authenticated WireGuard handshakes received no response on %d independent controls while same-IP HTTPS/TCP baselines succeeded 3/3. This is a WireGuard-handshake differential, but responder failure/misconfiguration cannot be excluded without server-side health evidence.", len(state.WireGuardProbes)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "Authenticated WireGuard handshakes received no response on %d independent controls while same-IP HTTPS/TCP baselines succeeded 3/3. This is a WireGuard-handshake differential, but responder failure/misconfiguration cannot be excluded without server-side health evidence.", "Аутентифицированные WireGuard handshake не получили ответа на %d независимых контролях, тогда как HTTPS/TCP baseline на тех же IP успешен 3/3. Это дифференциальный сигнал WireGuard handshake, но без серверных данных нельзя исключить отказ/ошибку настройки responder.", len(state.WireGuardProbes)))
 	}
 }
 

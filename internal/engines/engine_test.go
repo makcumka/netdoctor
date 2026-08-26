@@ -2,8 +2,10 @@ package engines
 
 import (
 	"context"
+	"strings"
 	"testing"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -44,5 +46,18 @@ func TestDiagnosticEngine_NoMatchIsNotHealthyProbability(t *testing.T) {
 	}
 	if diagnosis.PrimaryCause.Title == "Healthy" {
 		t.Fatal("absence of a rule match must not be reported as proof of health")
+	}
+}
+
+func TestDiagnosisLanguageChangesNarrativeNotRuleSelection(t *testing.T) {
+	engine := NewDiagnosticEngine()
+	results := []models.CheckResult{{ID: "DPI_DNS_ANSWER_INTERFERENCE", Name: "DNS Answer Interference", Status: models.StatusError, Message: "evidence", Severity: 4}}
+	en := engine.Diagnose(context.Background(), results)
+	ru := engine.Diagnose(i18n.WithLanguage(context.Background(), i18n.Russian), results)
+	if en.PrimaryCause.ID != ru.PrimaryCause.ID || en.EvidenceScore != ru.EvidenceScore {
+		t.Fatalf("language changed rule selection: en=%#v ru=%#v", en, ru)
+	}
+	if ru.PrimaryCause.Title != "Искажение ответов обычного DNS" || !strings.Contains(ru.Explanation, "Гипотеза") {
+		t.Fatalf("Russian diagnosis not localized: %#v", ru)
 	}
 }

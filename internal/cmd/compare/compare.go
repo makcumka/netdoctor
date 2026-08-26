@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 	"github.com/spf13/cobra"
 )
@@ -42,11 +43,11 @@ func NewCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			before, err := loadDiagnosis(args[0])
 			if err != nil {
-				return fmt.Errorf("read BEFORE: %w", err)
+				return fmt.Errorf(i18n.T(cmd.Context(), "read BEFORE: %w", "не удалось прочитать BEFORE: %w"), err)
 			}
 			after, err := loadDiagnosis(args[1])
 			if err != nil {
-				return fmt.Errorf("read AFTER: %w", err)
+				return fmt.Errorf(i18n.T(cmd.Context(), "read AFTER: %w", "не удалось прочитать AFTER: %w"), err)
 			}
 			report := BuildReport(args[0], args[1], before, after)
 			if changedOnly {
@@ -237,8 +238,8 @@ func semanticSnapshot(payload diagnosisFile) map[string]string {
 
 func renderText(cmd *cobra.Command, report Report) {
 	out := cmd.OutOrStdout()
-	fmt.Fprintln(out, "NETDOCTOR SEMANTIC COMPARISON")
-	fmt.Fprintf(out, "Before: %s\nAfter:  %s\n\n", report.BeforeFile, report.AfterFile)
+	fmt.Fprintln(out, i18n.T(cmd.Context(), "NETDOCTOR SEMANTIC COMPARISON", "СЕМАНТИЧЕСКОЕ СРАВНЕНИЕ NETDOCTOR"))
+	fmt.Fprintf(out, i18n.T(cmd.Context(), "Before: %s\nAfter:  %s\n\n", "До:    %s\nПосле: %s\n\n"), report.BeforeFile, report.AfterFile)
 	changed := 0
 	for _, diff := range report.Differences {
 		marker := "="
@@ -252,7 +253,7 @@ func renderText(cmd *cobra.Command, report Report) {
 		}
 		fmt.Fprintln(out)
 	}
-	fmt.Fprintf(out, "\nChanged semantic fields: %d/%d\n", changed, len(report.Differences))
+	fmt.Fprintf(out, i18n.T(cmd.Context(), "\nChanged semantic fields: %d/%d\n", "\nИзменено семантических полей: %d/%d\n"), changed, len(report.Differences))
 }
 
 func boolText(v bool) string {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/maxim/netdoctor/internal/collectors"
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/internal/netdoctor"
 	"github.com/spf13/cobra"
 )
@@ -42,39 +43,45 @@ func NewDiagnoseService(c netdoctor.Collector, a netdoctor.Analyzer, e netdoctor
 }
 
 func (s *DiagnoseService) Execute(ctx context.Context, opts CommandOptions) error {
-	s.Logger.Info("Starting network diagnosis", "verbose", opts.Verbose, "timeout", opts.Timeout, "expert", opts.Expert, "interface", opts.Interface)
+	runCtx := ctx
+	if opts.JSON {
+		// JSON is a stable machine interface: keys, enums, and narrative fields stay canonical English
+		// regardless of the requested CLI language.
+		runCtx = i18n.WithLanguage(runCtx, i18n.English)
+	}
+	s.Logger.Info(i18n.T(runCtx, "Starting network diagnosis", "Запуск диагностики сети"), "verbose", opts.Verbose, "timeout", opts.Timeout, "expert", opts.Expert, "interface", opts.Interface)
 
 	if opts.Interface != "" {
-		ctx = context.WithValue(ctx, collectors.ContextKeyInterface, opts.Interface)
+		runCtx = context.WithValue(runCtx, collectors.ContextKeyInterface, opts.Interface)
 	}
 	if opts.PcapOut != "" {
-		ctx = context.WithValue(ctx, collectors.ContextKeyPcapOut, opts.PcapOut)
+		runCtx = context.WithValue(runCtx, collectors.ContextKeyPcapOut, opts.PcapOut)
 	}
 	if opts.SocketMark != "" {
-		ctx = context.WithValue(ctx, collectors.ContextKeySocketMark, opts.SocketMark)
+		runCtx = context.WithValue(runCtx, collectors.ContextKeySocketMark, opts.SocketMark)
 	}
 
 	if opts.ProbeManifest != "" {
 		if collector, ok := s.Collector.(*collectors.LinuxCollector); ok {
 			if err := collector.SetProbeManifest(opts.ProbeManifest); err != nil {
-				return fmt.Errorf("probe manifest: %w", err)
+				return fmt.Errorf(i18n.T(ctx, "probe manifest: %w", "манифест проб: %w"), err)
 			}
 		}
 	}
 	if opts.WireGuardPrivateKeyFile != "" {
 		if collector, ok := s.Collector.(*collectors.LinuxCollector); ok {
 			if err := collector.SetWireGuardPrivateKeyFile(opts.WireGuardPrivateKeyFile); err != nil {
-				return fmt.Errorf("wireguard private key: %w", err)
+				return fmt.Errorf(i18n.T(ctx, "wireguard private key: %w", "приватный ключ WireGuard: %w"), err)
 			}
 		}
 	}
 
 	// 1. Collect
-	s.Logger.Debug("Step 1: Collecting network state")
-	state, err := s.Collector.Collect(ctx)
+	s.Logger.Debug(i18n.T(runCtx, "Step 1: Collecting network state", "Шаг 1: сбор состояния сети"))
+	state, err := s.Collector.Collect(runCtx)
 	if err != nil {
-		s.Logger.Error("Collection failed", "error", err)
-		return fmt.Errorf("collection failed: %w", err)
+		s.Logger.Error(i18n.T(runCtx, "Collection failed", "Сбор данных завершился ошибкой"), "error", err)
+		return fmt.Errorf(i18n.T(ctx, "collection failed: %w", "ошибка сбора данных: %w"), err)
 	}
 
 	if opts.Expert {
@@ -85,21 +92,21 @@ func (s *DiagnoseService) Execute(ctx context.Context, opts CommandOptions) erro
 	}
 
 	// 2. Analyze
-	s.Logger.Debug("Step 2: Analyzing state")
-	results := s.Analyzer.Analyze(ctx, state)
+	s.Logger.Debug(i18n.T(runCtx, "Step 2: Analyzing state", "Шаг 2: анализ состояния"))
+	results := s.Analyzer.Analyze(runCtx, state)
 
 	// 3. Engine (Root Cause Identification)
-	s.Logger.Debug("Step 3: Identification of root causes")
-	diagnosis := s.Engine.Diagnose(ctx, results)
+	s.Logger.Debug(i18n.T(runCtx, "Step 3: Identification of root causes", "Шаг 3: определение первопричин"))
+	diagnosis := s.Engine.Diagnose(runCtx, results)
 
 	// 4. Report
-	s.Logger.Debug("Step 4: Generating report")
-	if err := s.Reporter.Report(ctx, state, results, diagnosis, opts.JSON, opts.Verbose); err != nil {
-		s.Logger.Error("Reporting failed", "error", err)
-		return fmt.Errorf("reporting failed: %w", err)
+	s.Logger.Debug(i18n.T(runCtx, "Step 4: Generating report", "Шаг 4: формирование отчёта"))
+	if err := s.Reporter.Report(runCtx, state, results, diagnosis, opts.JSON, opts.Verbose); err != nil {
+		s.Logger.Error(i18n.T(runCtx, "Reporting failed", "Формирование отчёта завершилось ошибкой"), "error", err)
+		return fmt.Errorf(i18n.T(ctx, "reporting failed: %w", "ошибка формирования отчёта: %w"), err)
 	}
 
-	s.Logger.Info("Diagnosis completed successfully")
+	s.Logger.Info(i18n.T(runCtx, "Diagnosis completed successfully", "Диагностика успешно завершена"))
 	return nil
 }
 

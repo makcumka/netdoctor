@@ -1,9 +1,14 @@
 package compare
 
 import (
+	"bytes"
+	"context"
+	"strings"
 	"testing"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
+	"github.com/spf13/cobra"
 )
 
 func TestBuildReportFindsSemanticSignalChanges(t *testing.T) {
@@ -127,5 +132,18 @@ func TestSemanticSnapshotOmitsPCAPFieldsWhenCaptureWasNotRun(t *testing.T) {
 	s := semanticSnapshot(diagnosisFile{State: models.NetworkState{DPI: models.DPIState{}}})
 	if _, ok := s["pcap.reset_count"]; ok {
 		t.Fatalf("absent capture must not look like zero-RST capture: %#v", s)
+	}
+}
+
+func TestRenderTextUsesRussianLabels(t *testing.T) {
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetContext(i18n.WithLanguage(context.Background(), i18n.Russian))
+	renderText(cmd, Report{BeforeFile: "a.json", AfterFile: "b.json", Differences: []Difference{{Key: "dpi.test", Before: "false", After: "true", Changed: true}}})
+	for _, want := range []string{"СЕМАНТИЧЕСКОЕ СРАВНЕНИЕ NETDOCTOR", "До:", "После:", "Изменено семантических полей"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q: %s", want, out.String())
+		}
 	}
 }
