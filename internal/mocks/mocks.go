@@ -11,15 +11,15 @@ type MockCollector struct {
 	Err   error
 }
 
-func (m *MockCollector) Collect(ctx context.Context) (models.NetworkState, error) {
-	return m.State, m.Err
+func (m *MockCollector) Collect(ctx context.Context) (*models.NetworkState, error) {
+	return &m.State, m.Err
 }
 
 type MockAnalyzer struct {
 	Results []models.CheckResult
 }
 
-func (m *MockAnalyzer) Analyze(ctx context.Context, state models.NetworkState) []models.CheckResult {
+func (m *MockAnalyzer) Analyze(ctx context.Context, state *models.NetworkState) []models.CheckResult {
 	return m.Results
 }
 

@@ -6,18 +6,21 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/maxim/netdoctor/internal/executors"
+	"github.com/maxim/netdoctor/internal/collectors"
 	"github.com/maxim/netdoctor/internal/netdoctor"
 	"github.com/spf13/cobra"
 )
 
 type CommandOptions struct {
-	JSON    bool
-	Verbose bool
-	Fix     bool
-	DryRun  bool
-	Expert  bool
-	Timeout time.Duration
+	JSON                    bool
+	Verbose                 bool
+	Expert                  bool
+	Interface               string
+	ProbeManifest           string
+	PcapOut                 string
+	SocketMark              string
+	WireGuardPrivateKeyFile string
+	Timeout                 time.Duration
 }
 
 type DiagnoseService struct {
@@ -25,29 +28,46 @@ type DiagnoseService struct {
 	Analyzer  netdoctor.Analyzer
 	Engine    netdoctor.Engine
 	Reporter  netdoctor.Reporter
-	Executor  netdoctor.Executor
 	Logger    *slog.Logger
 }
 
-func (s *DiagnoseService) SetExecutorDryRun(dryRun bool) {
-	if ex, ok := s.Executor.(*executors.LinuxExecutor); ok {
-		ex.SetDryRun(dryRun)
-	}
-}
-
-func NewDiagnoseService(c netdoctor.Collector, a netdoctor.Analyzer, e netdoctor.Engine, r netdoctor.Reporter, ex netdoctor.Executor, l *slog.Logger) *DiagnoseService {
+func NewDiagnoseService(c netdoctor.Collector, a netdoctor.Analyzer, e netdoctor.Engine, r netdoctor.Reporter, l *slog.Logger) *DiagnoseService {
 	return &DiagnoseService{
 		Collector: c,
 		Analyzer:  a,
 		Engine:    e,
 		Reporter:  r,
-		Executor:  ex,
 		Logger:    l,
 	}
 }
 
 func (s *DiagnoseService) Execute(ctx context.Context, opts CommandOptions) error {
-	s.Logger.Info("Starting network diagnosis", "verbose", opts.Verbose, "timeout", opts.Timeout, "expert", opts.Expert)
+	s.Logger.Info("Starting network diagnosis", "verbose", opts.Verbose, "timeout", opts.Timeout, "expert", opts.Expert, "interface", opts.Interface)
+
+	if opts.Interface != "" {
+		ctx = context.WithValue(ctx, collectors.ContextKeyInterface, opts.Interface)
+	}
+	if opts.PcapOut != "" {
+		ctx = context.WithValue(ctx, collectors.ContextKeyPcapOut, opts.PcapOut)
+	}
+	if opts.SocketMark != "" {
+		ctx = context.WithValue(ctx, collectors.ContextKeySocketMark, opts.SocketMark)
+	}
+
+	if opts.ProbeManifest != "" {
+		if collector, ok := s.Collector.(*collectors.LinuxCollector); ok {
+			if err := collector.SetProbeManifest(opts.ProbeManifest); err != nil {
+				return fmt.Errorf("probe manifest: %w", err)
+			}
+		}
+	}
+	if opts.WireGuardPrivateKeyFile != "" {
+		if collector, ok := s.Collector.(*collectors.LinuxCollector); ok {
+			if err := collector.SetWireGuardPrivateKeyFile(opts.WireGuardPrivateKeyFile); err != nil {
+				return fmt.Errorf("wireguard private key: %w", err)
+			}
+		}
+	}
 
 	// 1. Collect
 	s.Logger.Debug("Step 1: Collecting network state")
@@ -79,30 +99,6 @@ func (s *DiagnoseService) Execute(ctx context.Context, opts CommandOptions) erro
 		return fmt.Errorf("reporting failed: %w", err)
 	}
 
-	// 5. Fix (if requested)
-	primary := diagnosis.PrimaryCause
-	if opts.Fix && primary.FixAction != "" {
-		s.Logger.Info("Applying fix", "action", primary.FixAction, "dryRun", opts.DryRun)
-		fmt.Printf("\n[FIX] Identified action: %s\n", primary.FixAction)
-		if !opts.DryRun {
-			fmt.Print("Do you want to apply this fix? [y/N]: ")
-			var confirm string
-			fmt.Scanln(&confirm)
-			if confirm != "y" && confirm != "Y" {
-				s.Logger.Info("Fix cancelled by user")
-				return nil
-			}
-
-			if err := s.Executor.Execute(ctx, primary.FixAction, primary.FixArgs); err != nil {
-				s.Logger.Error("Fix execution failed", "error", err)
-				return fmt.Errorf("fix failed: %w", err)
-			}
-			fmt.Println("[OK] Fix applied successfully.")
-		} else {
-			fmt.Println("[DRY-RUN] No changes were made.")
-		}
-	}
-
 	s.Logger.Info("Diagnosis completed successfully")
 	return nil
 }
@@ -115,15 +111,17 @@ func NewDiagnoseCmd(service *DiagnoseService) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout)
 			defer cancel()
-			service.SetExecutorDryRun(opts.DryRun)
 			return service.Execute(ctx, opts)
 		},
 	}
 	cmd.Flags().BoolVar(&opts.JSON, "json", false, "Output results in JSON format")
 	cmd.Flags().BoolVarP(&opts.Verbose, "verbose", "v", false, "Enable verbose logging and detailed output")
-	cmd.Flags().BoolVarP(&opts.Fix, "fix", "f", false, "Attempt to fix identified network issues")
-	cmd.Flags().BoolVarP(&opts.DryRun, "dry-run", "d", true, "Show what would be fixed without applying changes")
 	cmd.Flags().BoolVar(&opts.Expert, "expert", false, "Enable expert mode with advanced forensics")
+	cmd.Flags().StringVarP(&opts.Interface, "interface", "i", "", "Network interface to bind for diagnostics (e.g. eth0, wlo1, tun0)")
+	cmd.Flags().StringVar(&opts.ProbeManifest, "probe-manifest", "", "JSON file defining control/suspected probe targets and SNI groups")
+	cmd.Flags().StringVar(&opts.PcapOut, "pcap-out", "", "Capture active diagnostic traffic with native Linux AF_PACKET to this PCAP file (requires --interface and CAP_NET_RAW/root)")
+	cmd.Flags().StringVar(&opts.SocketMark, "socket-mark", "", "Explicit SO_MARK value (e.g. 0x2023); never auto-discovered/applied because mark semantics are host-specific")
+	cmd.Flags().StringVar(&opts.WireGuardPrivateKeyFile, "wireguard-private-key-file", "", "Path to a standard base64 WireGuard client private key used only for authenticated diagnostic controls")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 30*time.Second, "Max duration for the diagnostic process")
 	return cmd
 }

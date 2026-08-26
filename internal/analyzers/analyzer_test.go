@@ -2,64 +2,167 @@ package analyzers
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
-func TestDiagnosticAnalyzer_Analyze(t *testing.T) {
-	analyzer := NewDiagnosticAnalyzer()
-
-	tests := []struct {
-		name           string
-		state          models.NetworkState
-		expectedChecks map[string]models.Status
-	}{
-		{
-			name: "All OK Scenario",
-			state: models.NetworkState{
-				Interfaces: map[string]interface{}{
-					"parsed": map[string][]string{
-						"eth0": {"192.168.1.10"},
-					},
-				},
-				Routes: []interface{}{
-					"default via 192.168.1.1",
-				},
-				Connectivity: models.ConnectivityStatus{
-					IsOnline: true,
-				},
-				DNS: models.DNSConfiguration{
-					Resolvers: []string{"8.8.8.8"},
-				},
-			},
-			expectedChecks: map[string]models.Status{
-				"Interface Stack": models.StatusOK,
-				"Routing Table":   models.StatusOK,
-				"Internet Access": models.StatusOK,
-				"DNS Service":     models.StatusOK,
-			},
-		},
+func baseState() models.NetworkState {
+	return models.NetworkState{
+		Interfaces:   map[string]interface{}{"parsed": map[string][]string{"eth0": {"192.168.1.10/24"}}},
+		Routes:       []interface{}{"default via 192.168.1.1 dev eth0"},
+		Connectivity: models.ConnectivityStatus{IsOnline: true, DNSWorks: true},
+		DNS:          models.DNSConfiguration{Resolvers: []string{"1.1.1.1"}},
 	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			results := analyzer.Analyze(context.Background(), &tt.state)
+func TestDiagnosticAnalyzer_AllOK(t *testing.T) {
+	state := baseState()
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "Host Internet Access", models.StatusOK)
+	assertCheck(t, results, "DNS Service", models.StatusOK)
+	assertCheck(t, results, "DPI Restrictions", models.StatusOK)
+}
 
-			for checkName, expectedStatus := range tt.expectedChecks {
-				found := false
-				for _, res := range results {
-					if res.Name == checkName {
-						found = true
-						if res.Status != expectedStatus {
-							t.Errorf("%s: check %s status = %v, message = %s", tt.name, checkName, res.Status, res.Message)
-						}
-					}
-				}
-				if !found {
-					t.Errorf("%s: check %s not found", tt.name, checkName)
-				}
+func TestDiagnosticAnalyzer_ConservativeDPISignals(t *testing.T) {
+	state := baseState()
+	state.DPI.SelectiveIPFiltering = true
+	state.DPI.L4UDPRestricted = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "Selective IP Reachability", models.StatusWarn)
+	assertCheck(t, results, "UDP/53 Differential", models.StatusWarn)
+	for _, r := range results {
+		if r.Name == "Strict L3 Whitelist" {
+			t.Fatal("selective failures must not be promoted to a strict L3 whitelist")
+		}
+	}
+}
+
+func TestDiagnosticAnalyzer_SNIResetDoesNotClaimInjection(t *testing.T) {
+	state := baseState()
+	state.DPI.SNIBlocking = true
+	state.DPI.InconsistentSNI = true
+	state.DPI.RawResetObserved = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "SNI-Dependent TLS", models.StatusError)
+	assertCheck(t, results, "SNI Inconsistency", models.StatusWarn)
+	assertCheck(t, results, "TCP Reset Observation", models.StatusWarn)
+	for _, r := range results {
+		if r.Name == "Packet Injection" {
+			t.Fatal("socket reset observation must not be reported as packet injection")
+		}
+	}
+}
+
+func assertCheck(t *testing.T, results []models.CheckResult, name string, status models.Status) {
+	t.Helper()
+	for _, result := range results {
+		if result.Name == name {
+			if result.Status != status {
+				t.Fatalf("%s status=%s want=%s", name, result.Status, status)
 			}
-		})
+			return
+		}
+	}
+	t.Fatalf("check %q not found", name)
+}
+
+func TestDiagnosticAnalyzer_ContextualTLS(t *testing.T) {
+	state := baseState()
+	state.DPI.ContextualTLSInterference = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "Destination-Context TLS", models.StatusWarn)
+}
+
+func TestDiagnosticAnalyzer_DNSAnswerInterference(t *testing.T) {
+	state := baseState()
+	state.DPI.DNSAnswerInterference = true
+	state.DPI.DNSInterferenceIP = "78.29.1.40"
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "DNS Answer Interference", models.StatusError)
+}
+
+func TestDiagnosticAnalyzer_QUICImpairment(t *testing.T) {
+	state := baseState()
+	state.DPI.QUICRestricted = true
+	state.DPI.QUICProbeReliable = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "HTTP/3 QUIC Differential", models.StatusWarn)
+}
+
+func TestDiagnosticAnalyzer_WireGuardDifferential(t *testing.T) {
+	state := baseState()
+	state.DPI.WireGuardHandshakeImpairment = true
+	state.DPI.WireGuardProbeReliable = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	assertCheck(t, results, "WireGuard Handshake Differential", models.StatusWarn)
+}
+
+func TestWireGuardDifferentialSuppressesGenericDPIOK(t *testing.T) {
+	state := baseState()
+	state.DPI.WireGuardHandshakeImpairment = true
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	for _, r := range results {
+		if r.Name == "DPI Restrictions" && r.Status == models.StatusOK {
+			t.Fatal("ambiguous WireGuard differential must not coexist with generic DPI OK")
+		}
+	}
+}
+
+func TestDiagnosticAnalyzer_DoesNotCallAddressedDownLinkUp(t *testing.T) {
+	state := baseState()
+	state.Interfaces["link_up"] = map[string]bool{"eth0": false}
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	for _, r := range results {
+		if r.Name == "Interface Stack" && r.Status == models.StatusOK && strings.Contains(r.Message, "eth0") {
+			t.Fatalf("down interface must not be reported UP: %#v", r)
+		}
+	}
+}
+
+func TestDiagnosticAnalyzer_IPv6OnlyInterfaceIsUsable(t *testing.T) {
+	state := baseState()
+	state.Interfaces = map[string]interface{}{
+		"parsed":      map[string][]string{},
+		"parsed_ipv6": map[string][]string{"eth0": {"2001:db8::1/64"}},
+		"link_up":     map[string]bool{"eth0": true},
+	}
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	found := false
+	for _, r := range results {
+		if r.Name == "Interface Stack" && r.Status == models.StatusOK && strings.Contains(r.Message, "IPv6=2001:db8::1/64") {
+			found = true
+		}
+		if r.Name == "Interface Stack" && r.Status == models.StatusError {
+			t.Fatalf("IPv6-only UP interface must not produce no-interface error: %#v", r)
+		}
+	}
+	if !found {
+		t.Fatalf("IPv6-only interface not reported usable: %#v", results)
+	}
+}
+
+func TestDiagnosticAnalyzer_IPv6DefaultRouteIsValid(t *testing.T) {
+	state := baseState()
+	state.Routes = nil
+	state.Metadata = map[string]string{"ip6_route": "default via fe80::1 dev eth0 metric 100\n2001:db8::/64 dev eth0"}
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	for _, r := range results {
+		if r.ID == "NO_DEFAULT_ROUTE" {
+			t.Fatalf("IPv6 default route must satisfy route check: %#v", r)
+		}
+	}
+	assertCheck(t, results, "Routing Table", models.StatusOK)
+}
+
+func TestDiagnosticAnalyzer_DualStackDefaultsAreNotConflict(t *testing.T) {
+	state := baseState()
+	state.Metadata = map[string]string{"ip6_route": "default via fe80::1 dev eth0\n"}
+	results := NewDiagnosticAnalyzer().Analyze(context.Background(), &state)
+	for _, r := range results {
+		if r.ID == "MULTIPLE_DEFAULT_ROUTES" {
+			t.Fatalf("one IPv4 + one IPv6 default is normal dual-stack, not conflict: %#v", r)
+		}
 	}
 }

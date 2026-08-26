@@ -1,0 +1,130 @@
+{
+  "sni_targets": [
+    {
+      "ip": "77.88.55.242",
+      "name": "Yandex"
+    },
+    {
+      "ip": "87.240.132.78",
+      "name": "VK"
+    },
+    {
+      "ip": "217.20.147.1",
+      "name": "MAX"
+    }
+  ],
+  "reachability_targets": [
+    {
+      "ip": "1.1.1.1",
+      "name": "Cloudflare"
+    },
+    {
+      "ip": "8.8.8.8",
+      "name": "Google DNS"
+    },
+    {
+      "ip": "104.244.42.1",
+      "name": "Twitter/X"
+    },
+    {
+      "ip": "149.154.167.99",
+      "name": "Telegram"
+    }
+  ],
+  "direct_targets": [
+    {
+      "domain": "instagram.com",
+      "resolve": true,
+      "fallback_ip": "157.240.205.174",
+      "suspected": true,
+      "family": "meta"
+    },
+    {
+      "domain": "twitter.com",
+      "resolve": true,
+      "fallback_ip": "104.244.42.1",
+      "suspected": true,
+      "family": "x"
+    },
+    {
+      "domain": "facebook.com",
+      "resolve": true,
+      "fallback_ip": "157.240.205.35",
+      "suspected": true,
+      "family": "meta"
+    },
+    {
+      "domain": "rutracker.org",
+      "resolve": true,
+      "fallback_ip": "104.21.32.39",
+      "suspected": true,
+      "family": "rutracker-cloudflare"
+    },
+    {
+      "domain": "telegram.org",
+      "resolve": true,
+      "fallback_ip": "149.154.167.99",
+      "suspected": true,
+      "family": "telegram"
+    },
+    {
+      "domain": "ya.ru",
+      "resolve": true,
+      "fallback_ip": "77.88.55.242",
+      "suspected": false,
+      "family": "yandex"
+    },
+    {
+      "domain": "vk.com",
+      "resolve": true,
+      "fallback_ip": "87.240.132.78",
+      "suspected": false,
+      "family": "vk"
+    },
+    {
+      "domain": "google.com",
+      "resolve": true,
+      "fallback_ip": "142.250.74.110",
+      "suspected": false,
+      "family": "google"
+    }
+  ],
+  "control_snis": [
+    "ya.ru",
+    "google.com"
+  ],
+  "suspected_snis": [
+    "twitter.com",
+    "telegram.org",
+    "rutracker.org",
+    "instagram.com"
+  ],
+  "dns_controls": [
+    {
+      "ip": "1.1.1.1",
+      "name": "Cloudflare DNS"
+    },
+    {
+      "ip": "8.8.8.8",
+      "name": "Google DNS"
+    }
+  ],
+  "tls_port": 443,
+  "http_port": 80,
+  "dns_port": 53,
+  "quic_controls": [
+    {
+      "domain": "cloudflare.com",
+      "fallback_ip": "104.16.132.229",
+      "resolve": true,
+      "port": 443
+    },
+    {
+      "domain": "google.com",
+      "fallback_ip": "142.250.74.110",
+      "resolve": true,
+      "port": 443
+    }
+  ],
+  "max_concurrency": 8
+}

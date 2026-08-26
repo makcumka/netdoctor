@@ -4,85 +4,29 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os/exec"
-	"strings"
 )
 
+// LinuxExecutor is retained only as a source-compatibility shim for older code
+// that constructed an executor directly. Netdoctor v0.2 exposes no automatic
+// network mutation actions; every Execute/Rollback request is rejected.
 type LinuxExecutor struct {
 	logger *slog.Logger
-	dryRun bool
 }
 
-func NewLinuxExecutor(logger *slog.Logger, dryRun bool) *LinuxExecutor {
-	return &LinuxExecutor{
-		logger: logger,
-		dryRun: dryRun,
+func NewLinuxExecutor(logger *slog.Logger, _ bool) *LinuxExecutor {
+	return &LinuxExecutor{logger: logger}
+}
+
+// SetDryRun is a no-op compatibility method. There are no executable fixes.
+func (e *LinuxExecutor) SetDryRun(_ bool) {}
+
+func (e *LinuxExecutor) Execute(_ context.Context, fixName string, args []string) error {
+	if e.logger != nil {
+		e.logger.Warn("Rejected automatic network mutation", "fix", fixName, "args", args)
 	}
+	return fmt.Errorf("automatic network mutations are disabled in netdoctor v0.2: %s", fixName)
 }
 
-func (e *LinuxExecutor) SetDryRun(dryRun bool) {
-	e.dryRun = dryRun
-}
-
-func (e *LinuxExecutor) Execute(ctx context.Context, fixName string, args []string) error {
-	e.logger.Info("Attempting fix", "fix", fixName, "dryRun", e.dryRun, "args", args)
-
-	if e.dryRun {
-		e.logger.Info("[DRY-RUN] Command skipped", "fix", fixName, "command", e.getCommandString(fixName, args))
-		return nil
-	}
-
-	switch fixName {
-	case "AddDefaultRoute":
-		return e.runCommand(ctx, "ip", append([]string{"route", "add", "default", "via"}, args...)...)
-	case "RestartInterface":
-		if len(args) == 0 {
-			return fmt.Errorf("interface name required")
-		}
-		if err := e.runCommand(ctx, "ip", "link", "set", args[0], "down"); err != nil {
-			return err
-		}
-		return e.runCommand(ctx, "ip", "link", "set", args[0], "up")
-	case "FlushIptables":
-		tables := []string{"filter", "nat", "mangle"}
-		for _, t := range tables {
-			// We ignore errors here in case iptables is not installed or table is missing
-			_ = e.runCommand(ctx, "iptables", "-t", t, "-F")
-		}
-		// Also try to flush nftables
-		_ = e.runCommand(ctx, "nft", "flush", "ruleset")
-		return nil
-	default:
-		return fmt.Errorf("unknown fix: %s", fixName)
-	}
-}
-
-func (e *LinuxExecutor) Rollback(ctx context.Context, fixName string) error {
-	e.logger.Warn("Rolling back fix", "fix", fixName)
-	return nil
-}
-
-func (e *LinuxExecutor) runCommand(ctx context.Context, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	e.logger.Debug("Executing system command", "cmd", name, "args", args)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		e.logger.Error("Command failed", "cmd", name, "err", err, "output", string(output))
-		return fmt.Errorf("command %s failed: %w", name, err)
-	}
-	return nil
-}
-
-func (e *LinuxExecutor) getCommandString(fixName string, args []string) string {
-	switch fixName {
-	case "AddDefaultRoute":
-		return "ip route add default via " + strings.Join(args, " ")
-	case "RestartInterface":
-		if len(args) > 0 {
-			return fmt.Sprintf("ip link set %s down && ip link set %s up", args[0], args[0])
-		}
-	case "FlushIptables":
-		return "iptables -F (all tables) && nft flush ruleset"
-	}
-	return "unknown"
+func (e *LinuxExecutor) Rollback(_ context.Context, fixName string) error {
+	return fmt.Errorf("automatic network mutations are disabled in netdoctor v0.2; nothing to roll back: %s", fixName)
 }

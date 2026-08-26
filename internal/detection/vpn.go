@@ -1,93 +1,111 @@
 package detection
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
-// VPNDetector handles detection of VPN interfaces and routing configurations.
+// VPNDetector handles detection of VPN/TUN interfaces and routing mode.
 type VPNDetector struct{}
 
-func NewVPNDetector() *VPNDetector {
-	return &VPNDetector{}
-}
+func NewVPNDetector() *VPNDetector { return &VPNDetector{} }
 
-// Detect analyzes the network state to identify VPN tunnels and their operational mode.
 func (d *VPNDetector) Detect(state *models.NetworkState) models.VPNState {
-	vpn := models.VPNState{
-		Interfaces: []string{},
-		Daemons:    []string{},
-		Mode:       "None",
-	}
-
+	vpn := models.VPNState{Interfaces: []string{}, Daemons: []string{}, Mode: "None"}
 	ssOutput := strings.ToLower(state.Metadata["ss_output"])
-	vpnDaemons := []string{"wireguard", "openvpn", "tailscaled", "zerotier", "charon", "anyconnect", "forticlientssl"}
-	for _, d := range vpnDaemons {
-		if strings.Contains(ssOutput, d) {
-			vpn.Daemons = append(vpn.Daemons, d)
+	for _, daemon := range []string{"wireguard", "openvpn", "tailscaled", "zerotier", "charon", "anyconnect", "forticlientssl"} {
+		if strings.Contains(ssOutput, daemon) {
+			vpn.Daemons = append(vpn.Daemons, daemon)
 			vpn.IsActive = true
 		}
 	}
 
-	// 1. Find VPN interfaces (tun, wg, tap)
-	ifacesRaw := state.Interfaces["parsed"]
-	ifaces, ok := ifacesRaw.(map[string][]string)
-	if ok {
+	interfaceNames := make(map[string]bool)
+	if ifaces, ok := state.Interfaces["parsed"].(map[string][]string); ok {
 		for name := range ifaces {
-			if isVPNInterface(name) {
-				vpn.Interfaces = append(vpn.Interfaces, name)
-				vpn.IsActive = true
-			}
+			interfaceNames[name] = true
 		}
 	}
-
+	if ifaces, ok := state.Interfaces["parsed_ipv6"].(map[string][]string); ok {
+		for name := range ifaces {
+			interfaceNames[name] = true
+		}
+	}
+	if links, ok := state.Interfaces["link_up"].(map[string]bool); ok {
+		for name := range links {
+			interfaceNames[name] = true
+		}
+	}
+	for name := range interfaceNames {
+		if isVPNInterface(name) {
+			vpn.Interfaces = append(vpn.Interfaces, name)
+			vpn.IsActive = true
+		}
+	}
+	sort.Strings(vpn.Interfaces)
+	sort.Strings(vpn.Daemons)
 	if !vpn.IsActive {
 		return vpn
 	}
 
-	// 2. Identify Routing Mode (Full vs Split)
-	vpnHasRoute := false
-	defaultViaVPN := false
-
-	for _, r := range state.Routes {
-		routeStr, ok := r.(string)
-		if !ok {
-			continue
+	mainDefaultViaVPN := false
+	anyRouteViaVPN := false
+	for _, raw := range state.Routes {
+		route, _ := raw.(string)
+		for _, iface := range vpn.Interfaces {
+			if strings.Contains(route, "dev "+iface) {
+				anyRouteViaVPN = true
+				if strings.HasPrefix(strings.TrimSpace(route), "default ") {
+					mainDefaultViaVPN = true
+				}
+			}
 		}
-
-		// Check if any route is going through a VPN interface
-		for _, vpnIface := range vpn.Interfaces {
-			if strings.Contains(routeStr, "dev "+vpnIface) {
-				vpnHasRoute = true
-				if strings.HasPrefix(routeStr, "default via") {
-					defaultViaVPN = true
+	}
+	for _, route := range strings.Split(state.Metadata["ip6_route"], "\n") {
+		for _, iface := range vpn.Interfaces {
+			if strings.Contains(route, "dev "+iface) {
+				anyRouteViaVPN = true
+				if strings.HasPrefix(strings.TrimSpace(route), "default ") {
+					mainDefaultViaVPN = true
 				}
 			}
 		}
 	}
 
-	if vpnHasRoute {
-		vpn.DefaultRouteViaVPN = defaultViaVPN
-	}
-
-	if vpn.IsActive {
-		if defaultViaVPN {
-			vpn.Mode = "Full"
-			vpn.SplitTunnel = false
-		} else {
-			vpn.Mode = "Split"
-			vpn.SplitTunnel = true
+	allRoutes := state.Metadata["ip_route_all"]
+	if allRoutes != "" {
+		for _, line := range strings.Split(allRoutes, "\n") {
+			for _, iface := range vpn.Interfaces {
+				if strings.Contains(line, "dev "+iface) {
+					anyRouteViaVPN = true
+				}
+			}
 		}
 	}
 
+	vpn.DefaultRouteViaVPN = mainDefaultViaVPN
+	switch {
+	case mainDefaultViaVPN && !state.Routing.PolicyRouting:
+		vpn.Mode = "Full"
+		vpn.SplitTunnel = false
+	case state.Routing.PolicyRouting && anyRouteViaVPN:
+		vpn.Mode = "Policy/Unknown"
+		vpn.SplitTunnel = true
+	case anyRouteViaVPN:
+		vpn.Mode = "Split"
+		vpn.SplitTunnel = true
+	default:
+		vpn.Mode = "InterfaceOnly/Unknown"
+		vpn.SplitTunnel = false
+	}
 	return vpn
 }
 
 func isVPNInterface(name string) bool {
-	prefixes := []string{"tun", "wg", "tap", "ppp", "ipsec", "nord", "tailscale", "forti", "anyconnect"}
-	for _, p := range prefixes {
-		if strings.HasPrefix(name, p) {
+	for _, prefix := range []string{"tun", "wg", "tap", "ppp", "ipsec", "nord", "tailscale", "forti", "anyconnect"} {
+		if strings.HasPrefix(name, prefix) {
 			return true
 		}
 	}

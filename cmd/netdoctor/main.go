@@ -9,10 +9,12 @@ import (
 	"syscall"
 
 	"github.com/maxim/netdoctor/internal/analyzers"
+	comparecmd "github.com/maxim/netdoctor/internal/cmd/compare"
 	"github.com/maxim/netdoctor/internal/cmd/diagnose"
+	pcapcmd "github.com/maxim/netdoctor/internal/cmd/pcap"
+	selftestcmd "github.com/maxim/netdoctor/internal/cmd/selftest"
 	"github.com/maxim/netdoctor/internal/collectors"
 	"github.com/maxim/netdoctor/internal/engines"
-	"github.com/maxim/netdoctor/internal/executors"
 	"github.com/maxim/netdoctor/internal/reporters"
 	"github.com/spf13/cobra"
 )
@@ -37,15 +39,12 @@ func main() {
 	engine := engines.NewDiagnosticEngine()
 	reporter := reporters.NewCLIReporter()
 
-	// Initializing with dry-run false by default, but it's overridden by CLI flag
-	executor := executors.NewLinuxExecutor(logger, true)
-
 	// Dependency Injection: Step 3 - Commands
-	service := diagnose.NewDiagnoseService(collector, analyzer, engine, reporter, executor, logger)
+	service := diagnose.NewDiagnoseService(collector, analyzer, engine, reporter, logger)
 
 	rootCmd := &cobra.Command{
 		Use:   "netdoctor",
-		Short: "Netdoctor is a production-ready network diagnostic utility",
+		Short: "Netdoctor is a conservative Linux network measurement and diagnostic utility",
 	}
 
 	// Add version command
@@ -59,6 +58,9 @@ func main() {
 
 	// Add subcommands
 	rootCmd.AddCommand(diagnose.NewDiagnoseCmd(service))
+	rootCmd.AddCommand(comparecmd.NewCommand())
+	rootCmd.AddCommand(pcapcmd.NewCommand())
+	rootCmd.AddCommand(selftestcmd.NewCommand())
 
 	// Setup Global Context with Graceful Shutdown
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

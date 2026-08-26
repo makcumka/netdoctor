@@ -9,350 +9,223 @@ import (
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
-// DiagnosticAnalyzer runs a suite of checks against the captured network state.
 type DiagnosticAnalyzer struct {
 	proxyDetector *detection.ProxyDetector
 	vpnDetector   *detection.VPNDetector
 }
 
 func NewDiagnosticAnalyzer() *DiagnosticAnalyzer {
-	return &DiagnosticAnalyzer{
-		proxyDetector: detection.NewProxyDetector(),
-		vpnDetector:   detection.NewVPNDetector(),
-	}
+	return &DiagnosticAnalyzer{proxyDetector: detection.NewProxyDetector(), vpnDetector: detection.NewVPNDetector()}
 }
 
-// Analyze performs diagnostic checks and returns a list of results.
 func (a *DiagnosticAnalyzer) Analyze(ctx context.Context, state *models.NetworkState) []models.CheckResult {
 	results := []models.CheckResult{}
-
-	// Step 0: Advanced Detection
 	state.Proxy = a.proxyDetector.Detect(state)
 	state.VPN = a.vpnDetector.Detect(state)
 
-	// Step 1: Policy Routing Check
-	if len(state.Routing.Rules) > 0 {
-		hasCustomTable := false
-		for _, rule := range state.Routing.Rules {
-			if strings.Contains(rule, "lookup") && !strings.Contains(rule, "lookup main") && !strings.Contains(rule, "lookup local") && !strings.Contains(rule, "lookup default") {
-				hasCustomTable = true
-				break
-			}
-		}
-		if hasCustomTable {
-			results = append(results, models.CheckResult{
-				ID:       "POLICY_ROUTING_ACTIVE",
-				Name:     "Policy Routing",
-				Status:   models.StatusWarn,
-				Message:  "Advanced policy routing (ip rule) detected with custom tables.",
-				Severity: 1,
-			})
-		}
+	if state.Routing.PolicyRouting {
+		results = append(results, models.CheckResult{ID: "POLICY_ROUTING_ACTIVE", Name: "Policy Routing", Status: models.StatusWarn, Message: "Advanced policy routing (ip rule) is active; direct-probe paths require extra care.", Severity: 1})
 	}
 
-	// Conntrack check
 	if state.System.ConntrackMax > 0 {
 		usage := float64(state.System.ConntrackCount) / float64(state.System.ConntrackMax)
 		if usage > 0.9 {
-			results = append(results, models.CheckResult{
-				ID:       "CONNTRACK_EXHAUSTED",
-				Name:     "System State",
-				Status:   models.StatusError,
-				Message:  fmt.Sprintf("Conntrack table near capacity (%.1f%% used).", usage*100),
-				Severity: 4,
-			})
+			results = append(results, models.CheckResult{ID: "CONNTRACK_EXHAUSTED", Name: "System State", Status: models.StatusError, Message: fmt.Sprintf("Conntrack table near capacity (%.1f%% used).", usage*100), Severity: 4})
 		}
 	}
 
-	if state.Proxy.SuspectedProxy != "none" {
-		results = append(results, models.CheckResult{
-			Name:     "Traffic Interception",
-			Status:   models.StatusWarn,
-			Message:  fmt.Sprintf("Traffic interception detected: %s", state.Proxy.SuspectedProxy),
-			Severity: 2,
-		})
+	if state.Proxy.HasRedirect || state.Proxy.HasTPROXY {
+		results = append(results, models.CheckResult{ID: "PROXY_INTERCEPTION", Name: "Traffic Interception", Status: models.StatusWarn, Message: fmt.Sprintf("Transparent redirection/TPROXY rules detected%s.", proxySuffix(state.Proxy.SuspectedProxy)), Severity: 2})
+	} else if state.Proxy.SuspectedProxy != "none" && state.Proxy.SuspectedProxy != "" {
+		results = append(results, models.CheckResult{ID: "PROXY_PROCESS", Name: "Proxy Process", Status: models.StatusWarn, Message: fmt.Sprintf("Proxy process/listener detected: %s. This alone does not prove netdoctor traffic is intercepted.", state.Proxy.SuspectedProxy), Severity: 1})
 	}
 
 	if state.VPN.IsActive {
-		mode := "Split"
-		if state.VPN.DefaultRouteViaVPN {
-			mode = "Full"
-		}
-
 		info := []string{}
 		if len(state.VPN.Interfaces) > 0 {
-			info = append(info, fmt.Sprintf("interfaces: %s", strings.Join(state.VPN.Interfaces, ", ")))
+			info = append(info, "interfaces: "+strings.Join(state.VPN.Interfaces, ", "))
 		}
 		if len(state.VPN.Daemons) > 0 {
-			info = append(info, fmt.Sprintf("daemons: %s", strings.Join(state.VPN.Daemons, ", ")))
+			info = append(info, "daemons: "+strings.Join(state.VPN.Daemons, ", "))
 		}
-
-		details := "Unknown"
-		if len(info) > 0 {
-			details = strings.Join(info, " | ")
-		}
-
-		results = append(results, models.CheckResult{
-			Name:     "VPN Status",
-			Status:   models.StatusOK,
-			Message:  fmt.Sprintf("VPN Active [%s] (Mode: %s Tunnel).", details, mode),
-			Severity: 0,
-		})
+		results = append(results, models.CheckResult{Name: "VPN Status", Status: models.StatusOK, Message: fmt.Sprintf("VPN/TUN active [%s] (Mode: %s).", strings.Join(info, " | "), state.VPN.Mode), Severity: 0})
 	}
 
-	// IP Forwarding check (Crucial for router/proxy setups)
 	if state.System.IPForward {
-		results = append(results, models.CheckResult{
-			Name:     "IP Forwarding",
-			Status:   models.StatusWarn,
-			Message:  "IP Forwarding is ENABLED (net.ipv4.ip_forward=1).",
-			Severity: 1,
-		})
+		results = append(results, models.CheckResult{Name: "IP Forwarding", Status: models.StatusWarn, Message: "IP forwarding is enabled (net.ipv4.ip_forward=1).", Severity: 1})
 	}
 
-	// 1 & 2. Check Interface UP and IPv4 address
-	ifacesRaw := state.Interfaces["parsed"]
-	ifaces, ok := ifacesRaw.(map[string][]string)
+	ifaces4, _ := state.Interfaces["parsed"].(map[string][]string)
+	ifaces6, _ := state.Interfaces["parsed_ipv6"].(map[string][]string)
+	linkUp, haveLinkState := state.Interfaces["link_up"].(map[string]bool)
+	interfaceNames := make(map[string]bool)
+	for name := range ifaces4 {
+		interfaceNames[name] = true
+	}
+	for name := range ifaces6 {
+		interfaceNames[name] = true
+	}
+	for name := range linkUp {
+		interfaceNames[name] = true
+	}
+
 	hasUpIface := false
-	if ok {
-		for name, ips := range ifaces {
-			if name == "lo" {
-				continue
-			}
-			if len(ips) > 0 {
-				hasUpIface = true
-				results = append(results, models.CheckResult{
-					Name:     "Interface Stack",
-					Status:   models.StatusOK,
-					Message:  fmt.Sprintf("Interface %s is UP with IP: %v", name, ips[0]),
-					Severity: 0,
-				})
-			}
+	for name := range interfaceNames {
+		if name == "lo" {
+			continue
 		}
+		v4, v6 := ifaces4[name], ifaces6[name]
+		if len(v4) == 0 && len(v6) == 0 {
+			continue
+		}
+		up := true // compatibility fallback for synthetic states without link flags
+		if haveLinkState {
+			up = linkUp[name]
+		}
+		addrSummary := []string{}
+		if len(v4) > 0 {
+			addrSummary = append(addrSummary, "IPv4="+v4[0])
+		}
+		if len(v6) > 0 {
+			addrSummary = append(addrSummary, "IPv6="+v6[0])
+		}
+		if !up {
+			results = append(results, models.CheckResult{Name: "Interface Stack", Status: models.StatusWarn, Message: fmt.Sprintf("Interface %s has %s but link UP flag is not set.", name, strings.Join(addrSummary, ", ")), Severity: 1})
+			continue
+		}
+		hasUpIface = true
+		results = append(results, models.CheckResult{Name: "Interface Stack", Status: models.StatusOK, Message: fmt.Sprintf("Interface %s is UP with %s", name, strings.Join(addrSummary, ", ")), Severity: 0})
 	}
-
 	if !hasUpIface {
-		results = append(results, models.CheckResult{
-			Name:     "Interface Stack",
-			Status:   models.StatusError,
-			Message:  "No active network interfaces with IPv4 found",
-			Severity: 3,
-		})
+		results = append(results, models.CheckResult{Name: "Interface Stack", Status: models.StatusError, Message: "No UP non-loopback interface with IPv4 or IPv6 address was found.", Severity: 3})
 	}
 
-	// 3. Default Route
-	hasDefault := false
-	var gateway string
-	defaultCount := 0
-	isPrivateGateway := false
-	for _, r := range state.Routes {
-		routeStr, ok := r.(string)
-		if ok && strings.HasPrefix(routeStr, "default via") {
-			hasDefault = true
-			defaultCount++
-			parts := strings.Fields(routeStr)
-			if len(parts) >= 3 {
-				gw := parts[2]
-				if gateway == "" {
-					gateway = gw
-				}
-				// Basic check for private range gateways
-				if strings.HasPrefix(gw, "100.64.") || strings.HasPrefix(gw, "172.16.") ||
-					strings.HasPrefix(gw, "172.17.") || strings.HasPrefix(gw, "172.31.") {
-					isPrivateGateway = true
-				}
+	hasIPv4Default := false
+	ipv4DefaultCount := 0
+	ipv4Gateway := ""
+	for _, raw := range state.Routes {
+		route, _ := raw.(string)
+		if !strings.HasPrefix(strings.TrimSpace(route), "default ") {
+			continue
+		}
+		hasIPv4Default = true
+		ipv4DefaultCount++
+		fields := strings.Fields(route)
+		for i, field := range fields {
+			if field == "via" && i+1 < len(fields) {
+				ipv4Gateway = fields[i+1]
 			}
 		}
 	}
 
-	if isPrivateGateway {
-		results = append(results, models.CheckResult{
-			ID:       "PRIVATE_GATEWAY",
-			Name:     "Routing Table",
-			Status:   models.StatusOK,
-			Message:  fmt.Sprintf("Gateway %s is in a private/shared range (CGNAT or local mesh).", gateway),
-			Severity: 0,
-		})
+	hasIPv6Default := false
+	ipv6DefaultCount := 0
+	ipv6Gateway := ""
+	for _, route := range strings.Split(state.Metadata["ip6_route"], "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(route), "default ") {
+			continue
+		}
+		hasIPv6Default = true
+		ipv6DefaultCount++
+		fields := strings.Fields(route)
+		for i, field := range fields {
+			if field == "via" && i+1 < len(fields) {
+				ipv6Gateway = fields[i+1]
+			}
+		}
 	}
 
-	if defaultCount > 1 {
-		results = append(results, models.CheckResult{
-			ID:       "MULTIPLE_DEFAULT_ROUTES",
-			Name:     "Routing Table",
-			Status:   models.StatusWarn,
-			Message:  fmt.Sprintf("Multiple default routes detected (%d)", defaultCount),
-			Severity: 2,
-		})
-	}
-
-	if hasDefault {
-		results = append(results, models.CheckResult{
-			Name:     "Routing Table",
-			Status:   models.StatusOK,
-			Message:  fmt.Sprintf("Default route found via gateway %s", gateway),
-			Severity: 0,
-		})
+	if hasIPv4Default || hasIPv6Default {
+		parts := []string{}
+		if hasIPv4Default {
+			msg := "IPv4 default route"
+			if ipv4Gateway != "" {
+				msg += " via " + ipv4Gateway
+			}
+			parts = append(parts, msg)
+		}
+		if hasIPv6Default {
+			msg := "IPv6 default route"
+			if ipv6Gateway != "" {
+				msg += " via " + ipv6Gateway
+			}
+			parts = append(parts, msg)
+		}
+		results = append(results, models.CheckResult{Name: "Routing Table", Status: models.StatusOK, Message: strings.Join(parts, "; "), Severity: 0})
 	} else {
-		results = append(results, models.CheckResult{
-			Name:     "Routing Table",
-			Status:   models.StatusError,
-			Message:  "No default route detected in system routing table",
-			Severity: 4,
-		})
+		results = append(results, models.CheckResult{ID: "NO_DEFAULT_ROUTE", Name: "Routing Table", Status: models.StatusError, Message: "No IPv4 or IPv6 default route detected in the main routing tables.", Severity: 4})
+	}
+	if ipv4DefaultCount > 1 {
+		results = append(results, models.CheckResult{ID: "MULTIPLE_DEFAULT_ROUTES", Name: "Route Conflict", Status: models.StatusWarn, Message: fmt.Sprintf("Detected %d IPv4 main-table default routes; metrics/policy should be checked.", ipv4DefaultCount), Severity: 1})
+	}
+	if ipv6DefaultCount > 1 {
+		results = append(results, models.CheckResult{ID: "MULTIPLE_DEFAULT_ROUTES", Name: "Route Conflict", Status: models.StatusWarn, Message: fmt.Sprintf("Detected %d IPv6 main-table default routes; metrics/policy should be checked.", ipv6DefaultCount), Severity: 1})
 	}
 
-	// 4 & 5. Connectivity (using state.Connectivity which pings external targets)
 	if state.Connectivity.IsOnline {
-		results = append(results, models.CheckResult{
-			ID:       "INTERNET_UP",
-			Name:     "Internet Access",
-			Status:   models.StatusOK,
-			Message:  "Internet connectivity verified (pings to major targets successful)",
-			Severity: 0,
-		})
+		results = append(results, models.CheckResult{ID: "INTERNET_UP", Name: "Host Internet Access", Status: models.StatusOK, Message: "Host-level internet connectivity was measured using the default system routing policy; this is separate from interface-bound censorship probes.", Severity: 0})
 	} else {
-		results = append(results, models.CheckResult{
-			ID:       "INTERNET_DOWN",
-			Name:     "Internet Access",
-			Status:   models.StatusError,
-			Message:  "Critical failure: internet targets are unreachable",
-			Details:  state.Connectivity.Extra,
-			Severity: 4,
-		})
+		results = append(results, models.CheckResult{ID: "INTERNET_DOWN", Name: "Host Internet Access", Status: models.StatusError, Message: "Host-level connectivity controls failed on the default system routing policy.", Details: state.Connectivity.Extra, Severity: 4})
 	}
 
-	// 5. Firewall Output Check
-	hasOutputDrop := false
-	for _, rule := range state.Firewall.Rules {
-		if strings.Contains(rule, "-A OUTPUT") && (strings.Contains(rule, "DROP") || strings.Contains(rule, "REJECT")) {
-			hasOutputDrop = true
-			break
-		}
-	}
-	if hasOutputDrop {
-		results = append(results, models.CheckResult{
-			ID:       "FIREWALL_OUTPUT_DROP",
-			Name:     "Firewall Hardening",
-			Status:   models.StatusWarn,
-			Message:  "Outbound DROP/REJECT rules detected in firewall config.",
-			Severity: 2,
-		})
+	if state.Firewall.HasOutputDrop {
+		results = append(results, models.CheckResult{ID: "FIREWALL_OUTPUT_DROP", Name: "Firewall", Status: models.StatusWarn, Message: "Local OUTPUT drop/reject rules were detected and may affect remote-probe interpretation.", Severity: 2})
+	} else if state.Firewall.HasDropRules {
+		results = append(results, models.CheckResult{Name: "Firewall", Status: models.StatusOK, Message: "Local filtering rules exist, but no OUTPUT drop/reject rule was positively identified.", Severity: 0})
 	}
 
-	// 6. DNS Works
-	if len(state.DNS.Resolvers) > 0 {
-		isLocal := false
-		for _, ns := range state.DNS.Resolvers {
-			if strings.HasPrefix(ns, "127.") || ns == "::1" {
-				isLocal = true
-				break
-			}
-		}
-		if isLocal {
-			results = append(results, models.CheckResult{
-				ID:       "DNS_LOCAL_RESOLVER",
-				Name:     "DNS Service",
-				Status:   models.StatusWarn,
-				Message:  fmt.Sprintf("Local DNS resolver detected: %v", state.DNS.Resolvers),
-				Severity: 1,
-			})
-		}
-		status := models.StatusOK
-		if !state.Connectivity.DNSWorks {
-			status = models.StatusError
-		}
-		results = append(results, models.CheckResult{
-			ID:       "DNS_STATUS",
-			Name:     "DNS Service",
-			Status:   status,
-			Message:  fmt.Sprintf("DNS resolvers are configured: %v", state.DNS.Resolvers),
-			Severity: 0,
-		})
+	if len(state.DNS.Resolvers) == 0 {
+		results = append(results, models.CheckResult{ID: "DNS_MISSING", Name: "DNS Service", Status: models.StatusError, Message: "No nameserver entries were read from /etc/resolv.conf.", Severity: 4})
+	} else if state.Connectivity.DNSWorks {
+		results = append(results, models.CheckResult{ID: "DNS_STATUS", Name: "DNS Service", Status: models.StatusOK, Message: fmt.Sprintf("Configured resolvers: %v; system DNS resolution succeeded.", state.DNS.Resolvers), Severity: 0})
 	} else {
-		results = append(results, models.CheckResult{
-			ID:       "DNS_MISSING",
-			Name:     "DNS Service",
-			Status:   models.StatusError,
-			Message:  "No DNS resolvers found in /etc/resolv.conf",
-			Severity: 4,
-		})
+		results = append(results, models.CheckResult{ID: "DNS_STATUS", Name: "DNS Service", Status: models.StatusError, Message: fmt.Sprintf("Configured resolvers: %v, but a system DNS lookup failed.", state.DNS.Resolvers), Details: state.Connectivity.Extra, Severity: 3})
 	}
 
-	// 7. Conflicting Routes (Basic check for multiple default routes)
-	defaultCheckingCount := 0
-	var defaultIfaces []string
-	for _, r := range state.Routes {
-		routeStr, _ := r.(string)
-		if strings.HasPrefix(routeStr, "default") {
-			defaultCheckingCount++
-			parts := strings.Fields(routeStr)
-			for i, p := range parts {
-				if p == "dev" && i+1 < len(parts) {
-					defaultIfaces = append(defaultIfaces, parts[i+1])
-				}
-			}
-		}
+	dpiSignal := false
+	if state.DPI.DNSAnswerInterference {
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_DNS_ANSWER_INTERFERENCE", Name: "DNS Answer Interference", Status: models.StatusError, Message: fmt.Sprintf("Plaintext DNS for multiple suspected domains across independent service families converged to %s while two HTTPS DNS controls returned different A records. Scope=%s. Affected domains are excluded from L3/L7 inference.", state.DPI.DNSInterferenceIP, state.DPI.DNSInterferenceScope), Severity: 4})
 	}
-	if defaultCount > 1 {
-		results = append(results, models.CheckResult{
-			Name:     "Route Conflict",
-			Status:   models.StatusWarn,
-			Message:  fmt.Sprintf("Detected %d default routes, possible metric ambiguity", defaultCount),
-			Severity: 1,
-		})
+	if state.DPI.SelectiveIPFiltering {
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_SELECTIVE_IP_FILTERING", Name: "Selective IP Reachability", Status: models.StatusWarn, Message: "Multiple suspected targets failed before TLS while multiple controls completed TCP/TLS. This is consistent with selective IP/prefix filtering, but does not locate the filter.", Severity: 3})
 	}
-
-	// 9. Firewall Analysis
-	if state.Firewall.Enabled {
-		if state.Firewall.HasTProxy || state.Firewall.HasRedirects {
-			results = append(results, models.CheckResult{
-				Name:     "Traffic Interception",
-				Status:   models.StatusWarn,
-				Message:  "Active transparent proxy or traffic redirection rules found in iptables",
-				Severity: 2,
-			})
-		}
-		if state.Firewall.HasDropRules {
-			results = append(results, models.CheckResult{
-				Name:     "Firewall Hardening",
-				Status:   models.StatusOK,
-				Message:  "Active DROP/REJECT rules found (Firewall is filtering)",
-				Severity: 0,
-			})
-		}
+	if state.DPI.ContextualTLSInterference {
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_CONTEXTUAL_TLS", Name: "Destination-Context TLS", Status: models.StatusWarn, Message: "Several suspected services repeatedly reach TCP but fail during TLS, while controls succeed and the same suspected SNIs complete TLS on alternate destination IPs. This is consistent with destination-context DPI/filtering or another destination-specific TLS-path issue, not a global SNI-only blacklist.", Severity: 3})
 	}
-
-	// 10. DPI Analysis
-	dpiDetected := false
+	if state.DPI.L4UDPRestricted {
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_UDP53_IMPAIRMENT", Name: "UDP/53 Differential", Status: models.StatusWarn, Message: "Protocol-valid DNS over UDP/53 failed on both controls while DNS over TCP/53 succeeded. This supports UDP/53-specific path impairment on the tested controls.", Severity: 3})
+	}
+	if state.DPI.QUICRestricted {
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_QUIC_IMPAIRMENT", Name: "HTTP/3 QUIC Differential", Status: models.StatusWarn, Message: "Protocol-valid HTTP/3 over QUIC failed at transport level on at least two independent domain/IP controls while HTTPS/TCP to the same endpoints succeeded 3/3. This is consistent with UDP/443 QUIC-path impairment, not blanket UDP blocking.", Severity: 3})
+	}
+	if state.DPI.WireGuardHandshakeImpairment {
+		results = append(results, models.CheckResult{ID: "WIREGUARD_HANDSHAKE_DIFFERENTIAL", Name: "WireGuard Handshake Differential", Status: models.StatusWarn, Message: "Authenticated WireGuard handshakes received no response on at least two independent controls while same-IP HTTPS/TCP baselines succeeded. This may be path/protocol impairment, but responder failure or misconfiguration remains possible without server-side health evidence.", Severity: 2})
+	}
 	if state.DPI.SNIBlocking {
-		dpiDetected = true
-		results = append(results, models.CheckResult{
-			ID:       "DPI_SNI_BLOCK",
-			Name:     "DPI Restrictions",
-			Status:   models.StatusError,
-			Message:  "SNI blocking detected (unable to reach restricted domains while others work)",
-			Severity: 3,
-		})
+		dpiSignal = true
+		results = append(results, models.CheckResult{ID: "DPI_SNI_DIFFERENTIAL", Name: "SNI-Dependent TLS", Status: models.StatusError, Message: "Same-destination control SNIs succeeded while multiple suspected SNIs repeatedly reset/timed out on at least two targets. This is strong evidence of SNI-dependent TLS interference.", Severity: 3})
 	}
-	if state.DPI.TCP1620Block {
-		dpiDetected = true
-		results = append(results, models.CheckResult{
-			ID:       "DPI_TCP_1620",
-			Name:     "DPI Restrictions",
-			Status:   models.StatusError,
-			Message:  "TCP 16-20 protocol whitelisting detected (garbage data causes instant RST)",
-			Severity: 4,
-		})
+	if state.DPI.InconsistentSNI {
+		results = append(results, models.CheckResult{ID: "DPI_SNI_INCONSISTENT", Name: "SNI Inconsistency", Status: models.StatusWarn, Message: "The same SNI produced different outcomes across destination IPs; destination context matters and a global SNI-only blacklist is not an adequate model.", Severity: 2})
 	}
-
-	if !dpiDetected {
-		results = append(results, models.CheckResult{
-			Name:     "DPI Restrictions",
-			Status:   models.StatusOK,
-			Message:  "No active DPI filtering detected on standard tests",
-			Severity: 0,
-		})
+	if state.DPI.RawResetObserved {
+		results = append(results, models.CheckResult{ID: "RAW_TCP_RESET", Name: "TCP Reset Observation", Status: models.StatusWarn, Message: "One or more server-side TLS-port TCP resets were observed in packet capture. They are TLS-path observations; reset origin is not attributed.", Severity: 1})
+	}
+	if !dpiSignal && !state.DPI.WireGuardHandshakeImpairment {
+		results = append(results, models.CheckResult{Name: "DPI Restrictions", Status: models.StatusOK, Message: "No censorship mechanism was proven by the current differential tests. Raw endpoint failures may still be present.", Severity: 0})
 	}
 
 	return results
+}
+
+func proxySuffix(name string) string {
+	if name == "" || name == "none" {
+		return ""
+	}
+	return " (process: " + name + ")"
 }
