@@ -6,13 +6,16 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Build protocol test helpers before entering the network namespace. A network-isolated
 # namespace must never need to download a Go toolchain or modules just to start fixtures.
 if [[ ${NETDOCTOR_IN_NETNS:-0} != 1 ]]; then
-  for cmd in unshare go; do
-    command -v "$cmd" >/dev/null || { echo "integration-netns.sh requires $cmd" >&2; exit 1; }
-  done
-  HELPER_DIR=$(mktemp -d)
-  trap 'rm -rf "$HELPER_DIR"' EXIT
-  (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/h3server" ./internal/testsupport/h3server)
-  (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/wgfixture" ./internal/testsupport/wgfixture)
+  command -v unshare >/dev/null || { echo "integration-netns.sh requires unshare" >&2; exit 1; }
+  HELPER_DIR=${NETDOCTOR_HELPER_DIR:-}
+  if [[ -z $HELPER_DIR ]]; then
+    command -v go >/dev/null || { echo "integration-netns.sh requires go to build test helpers" >&2; exit 1; }
+    HELPER_DIR=$(mktemp -d)
+    trap 'rm -rf "$HELPER_DIR"' EXIT
+    (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/h3server" ./internal/testsupport/h3server)
+    (cd "$ROOT_DIR" && go build -o "$HELPER_DIR/wgfixture" ./internal/testsupport/wgfixture)
+  fi
+  [[ -x "$HELPER_DIR/h3server" && -x "$HELPER_DIR/wgfixture" ]] || { echo "prebuilt integration helpers are missing in $HELPER_DIR" >&2; exit 1; }
   if [[ ${EUID} -eq 0 ]]; then
     exec unshare -n env NETDOCTOR_IN_NETNS=1 NETDOCTOR_HELPER_DIR="$HELPER_DIR" bash "$0" "$@"
   fi

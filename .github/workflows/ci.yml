@@ -34,5 +34,10 @@ jobs:
         run: make build
       - name: Shell syntax
         run: bash -n scripts/integration-netns.sh
+      - name: Build integration helpers before network isolation
+        run: |
+          mkdir -p /tmp/netdoctor-integration-helpers
+          go build -o /tmp/netdoctor-integration-helpers/h3server ./internal/testsupport/h3server
+          go build -o /tmp/netdoctor-integration-helpers/wgfixture ./internal/testsupport/wgfixture
       - name: Network namespace integration
-        run: ./scripts/integration-netns.sh  # rootless unshare; helpers are prebuilt before network isolation
+        run: sudo env NETDOCTOR_HELPER_DIR=/tmp/netdoctor-integration-helpers ./scripts/integration-netns.sh
