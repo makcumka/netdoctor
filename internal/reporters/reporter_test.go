@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -94,5 +95,17 @@ func TestCLIReportKeepsPCAPProbeCorrelationSeparateFromAttribution(t *testing.T)
 	}
 	if strings.Contains(out, "injected") || strings.Contains(out, "forged") {
 		t.Fatalf("correlation must not be rendered as injection attribution:\n%s", out)
+	}
+}
+
+func TestCLIReporterUsesRussianHeadingsAndNarrative(t *testing.T) {
+	ctx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	state := &models.NetworkState{Measurement: models.MeasurementQuality{Grade: "B", Limitations: []string{"Локальное ограничение."}}}
+	diagnosis := models.Diagnosis{PrimaryCause: models.Cause{Title: "Тестовая гипотеза", RootCause: "Тестовая интерпретация", FixSuggestions: []string{"Повторить тест"}}, EvidenceScore: 3, Explanation: "Тестовое объяснение"}
+	out := captureStdout(t, func() error { return NewCLIReporter().Report(ctx, state, nil, diagnosis, false, false) })
+	for _, want := range []string{"ОТЧЁТ О ДИАГНОСТИКЕ СЕТИ", "КАЧЕСТВО ИЗМЕРЕНИЯ:", "ОСНОВНАЯ ГИПОТЕЗА:", "ИНТЕРПРЕТАЦИЯ:", "СЛЕДУЮЩИЕ ПРОВЕРКИ / МЕРЫ:"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("Russian output missing %q:\n%s", want, out)
+		}
 	}
 }

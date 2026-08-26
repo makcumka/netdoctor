@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/maxim/netdoctor/internal/detection"
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -119,12 +120,16 @@ func (c *LinuxCollector) Collect(ctx context.Context) (*models.NetworkState, err
 	}
 	c.detectProxyAndVPN(ctx, state)
 	state.DPI.LocalInterceptionPossible = state.Proxy.HasRedirect || state.Proxy.HasTPROXY || state.Routing.PolicyRouting
-	state.Measurement = assessMeasurementQuality(state)
+	state.Measurement = assessMeasurementQualityWithContext(ctx, state)
 
 	return state, nil
 }
 
 func assessMeasurementQuality(state *models.NetworkState) models.MeasurementQuality {
+	return assessMeasurementQualityWithContext(context.Background(), state)
+}
+
+func assessMeasurementQualityWithContext(ctx context.Context, state *models.NetworkState) models.MeasurementQuality {
 	q := models.MeasurementQuality{
 		Grade:                     "D",
 		InterfaceBound:            state.DPI.EgressBound,
@@ -193,36 +198,36 @@ func assessMeasurementQuality(state *models.NetworkState) models.MeasurementQual
 
 	if !q.ConnectivityControlOK {
 		if q.ConnectivityScope == "selected_interface" {
-			q.Limitations = append(q.Limitations, "Interface-bound connectivity controls did not establish internet access on the selected egress.")
+			q.Limitations = append(q.Limitations, i18n.T(ctx, "Interface-bound connectivity controls did not establish internet access on the selected egress.", "Контроли доступности, привязанные к интерфейсу, не подтвердили доступ в Интернет через выбранный egress."))
 		} else {
-			q.Limitations = append(q.Limitations, "Host-routing IPv4/IPv6 connectivity controls did not establish internet access.")
+			q.Limitations = append(q.Limitations, i18n.T(ctx, "Host-routing IPv4/IPv6 connectivity controls did not establish internet access.", "Контроли доступности IPv4/IPv6 через маршрутизацию хоста не подтвердили доступ в Интернет."))
 		}
 	}
 	if !q.InterfaceBound {
-		q.Limitations = append(q.Limitations, "No explicit egress interface was requested; active probes follow host routing policy.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "No explicit egress interface was requested; active probes follow host routing policy.", "Явный egress-интерфейс не указан; активные пробы следуют политике маршрутизации хоста."))
 	}
 	if q.InterfaceBound && !q.InterfaceObserved {
-		q.Limitations = append(q.Limitations, "Sockets were interface-bound, but no AF_PACKET capture independently observed the selected interface.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "Sockets were interface-bound, but no AF_PACKET capture independently observed the selected interface.", "Сокеты привязаны к интерфейсу, но AF_PACKET capture независимо не подтвердил выбранный интерфейс."))
 	}
 	if q.LocalInterceptionPossible {
-		q.Limitations = append(q.Limitations, "Local transparent-proxy and/or policy-routing state can still influence path attribution.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "Local transparent-proxy and/or policy-routing state can still influence path attribution.", "Локальный transparent proxy и/или policy routing всё ещё могут влиять на атрибуцию пути."))
 	}
 	if q.DNSHTTPSControlsMin < 2 && len(state.DPI.DNSIntegrity) > 0 {
-		q.Limitations = append(q.Limitations, "Fewer than two encrypted DNS controls succeeded for at least one DNS integrity probe.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "Fewer than two encrypted DNS controls succeeded for at least one DNS integrity probe.", "Минимум для одной проверки целостности DNS успешно сработало менее двух encrypted-DNS контролей."))
 	}
 	if !q.UDPControlReliable && len(state.DPI.PortProbes) > 0 {
-		q.Limitations = append(q.Limitations, "UDP/53 versus TCP/53 differential controls were not fully reliable.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "UDP/53 versus TCP/53 differential controls were not fully reliable.", "Дифференциальные контроли UDP/53 относительно TCP/53 были не полностью надёжны."))
 	}
 	if q.QUICControlsTotal > 0 && !state.DPI.QUICProbeReliable {
-		q.Limitations = append(q.Limitations, "HTTP/3 controls lacked a stable/independent comparison baseline.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "HTTP/3 controls lacked a stable/independent comparison baseline.", "У HTTP/3-контролей отсутствовал стабильный/независимый baseline для сравнения."))
 	}
 	if q.WireGuardControlsTotal == 0 {
-		q.Limitations = append(q.Limitations, "Authenticated WireGuard controls were not configured.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "Authenticated WireGuard controls were not configured.", "Аутентифицированные WireGuard-контроли не настроены."))
 	} else if !state.DPI.WireGuardProbeReliable {
-		q.Limitations = append(q.Limitations, "WireGuard controls lacked an independent stable baseline.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "WireGuard controls lacked an independent stable baseline.", "У WireGuard-контролей отсутствовал независимый стабильный baseline."))
 	}
 	if strings.Contains(state.DPI.Summary, "IPv4 censorship probes were skipped") {
-		q.Limitations = append(q.Limitations, "Active censorship probes are currently IPv4-only for the selected interface.")
+		q.Limitations = append(q.Limitations, i18n.T(ctx, "Active censorship probes are currently IPv4-only for the selected interface.", "Активные пробы цензуры для выбранного интерфейса сейчас поддерживают только IPv4."))
 	}
 
 	coreControls := q.DNSHTTPSControlsMin >= 2 && q.UDPControlReliable && state.DPI.QUICProbeReliable
@@ -249,11 +254,11 @@ func (c *LinuxCollector) checkDPI(ctx context.Context, state *models.NetworkStat
 		state.DPI = models.DPIState{
 			Interface: ifaceName, FilterLevel: models.FilterLevelNone,
 			PathVerification: "interface_bound_only", EgressBound: true,
-			Summary:  "IPv4 censorship probes were skipped because the requested interface has no IPv4 address.",
-			Warnings: []string{"The current active censorship probe manifest is IPv4-only. IPv6-only egress is not treated as a filtering failure; add an IPv6-capable probe suite before drawing DPI conclusions for this interface."},
+			Summary:  i18n.T(ctx, "IPv4 censorship probes were skipped because the requested interface has no IPv4 address.", "IPv4-пробы цензуры пропущены, потому что у выбранного интерфейса нет IPv4-адреса."),
+			Warnings: []string{i18n.T(ctx, "The current active censorship probe manifest is IPv4-only. IPv6-only egress is not treated as a filtering failure; add an IPv6-capable probe suite before drawing DPI conclusions for this interface.", "Текущий манифест активных проб цензуры поддерживает только IPv4. IPv6-only egress не считается ошибкой фильтрации; для выводов DPI по этому интерфейсу нужен набор IPv6-проб.")},
 		}
 		if pcapOut != "" {
-			state.DPI.Warnings = append(state.DPI.Warnings, "Packet capture was not started because the IPv4 active probe suite was skipped.")
+			state.DPI.Warnings = append(state.DPI.Warnings, i18n.T(ctx, "Packet capture was not started because the IPv4 active probe suite was skipped.", "Packet capture не запускался, поскольку набор активных IPv4-проб был пропущен."))
 		}
 		return nil
 	}
@@ -268,8 +273,8 @@ func (c *LinuxCollector) checkDPI(ctx context.Context, state *models.NetworkStat
 		time.Sleep(150 * time.Millisecond)
 	}
 
-	dialer, egressNote := getBypassDialer(state, ifaceName, socketMark)
-	resolver, resolverSource, resolverNote := buildBoundResolver(dialer, state.DNS.Resolvers, ifaceName)
+	dialer, egressNote := getBypassDialerWithContext(ctx, state, ifaceName, socketMark)
+	resolver, resolverSource, resolverNote := buildBoundResolverWithContext(ctx, dialer, state.DNS.Resolvers, ifaceName)
 	state.DPI = c.dpiDetector.Detect(ctx, dialer, resolver, resolverSource, ifaceName)
 	if resolverNote != "" {
 		state.DPI.Evidence = append(state.DPI.Evidence, resolverNote)
@@ -284,40 +289,40 @@ func (c *LinuxCollector) checkDPI(ctx context.Context, state *models.NetworkStat
 	}
 	if stopCapture != nil {
 		if err := stopCapture(); err != nil {
-			state.DPI.Warnings = append(state.DPI.Warnings, "Packet capture was requested but the native AF_PACKET capture did not stop cleanly: "+err.Error())
+			state.DPI.Warnings = append(state.DPI.Warnings, i18n.T(ctx, "Packet capture was requested but the native AF_PACKET capture did not stop cleanly: ", "Packet capture был запрошен, но native AF_PACKET capture завершился некорректно: ")+err.Error())
 		} else {
 			pcapPath := state.Metadata["pcap_path"]
-			state.DPI.Evidence = append(state.DPI.Evidence, "Raw packet capture saved to "+pcapPath+" for independent packet-level analysis.")
+			state.DPI.Evidence = append(state.DPI.Evidence, i18n.T(ctx, "Raw packet capture saved to ", "Raw packet capture сохранён в ")+pcapPath+i18n.T(ctx, " for independent packet-level analysis.", " для независимого анализа на уровне пакетов."))
 			if analysis, err := detection.AnalyzePCAPWithMetadata(pcapPath, c.dpiDetector.ProbeFlows(), c.dpiDetector.ProbeIntents()); err != nil {
-				state.DPI.Warnings = append(state.DPI.Warnings, "PCAP was captured but the built-in analyzer could not parse it: "+err.Error())
+				state.DPI.Warnings = append(state.DPI.Warnings, i18n.T(ctx, "PCAP was captured but the built-in analyzer could not parse it: ", "PCAP сохранён, но встроенный анализатор не смог его разобрать: ")+err.Error())
 			} else {
 				state.DPI.PCAP = &analysis
 				correlatedPackets := analysis.CorrelatedResets + analysis.CorrelatedUDP
 				if correlatedPackets > 0 {
 					state.DPI.EgressCaptureObserved = true
 					state.DPI.PathVerification = "interface_observed"
-					state.DPI.Evidence = append(state.DPI.Evidence, fmt.Sprintf("AF_PACKET capture uniquely correlated %d packet observation(s) to runtime diagnostic probes on interface %s (%d RST, %d UDP). This confirms probe visibility on the interface, not absence of local TPROXY/policy processing.", correlatedPackets, ifaceName, analysis.CorrelatedResets, analysis.CorrelatedUDP))
+					state.DPI.Evidence = append(state.DPI.Evidence, i18n.Tf(ctx, "AF_PACKET capture uniquely correlated %d packet observation(s) to runtime diagnostic probes on interface %s (%d RST, %d UDP). This confirms probe visibility on the interface, not absence of local TPROXY/policy processing.", "AF_PACKET capture однозначно сопоставил %d пакетных наблюдений с runtime-пробами на интерфейсе %s (%d RST, %d UDP). Это подтверждает видимость проб на интерфейсе, но не отсутствие локальной обработки TPROXY/policy routing.", correlatedPackets, ifaceName, analysis.CorrelatedResets, analysis.CorrelatedUDP))
 				} else if analysis.PacketsParsed > 0 {
-					state.DPI.Warnings = append(state.DPI.Warnings, fmt.Sprintf("AF_PACKET captured %d packet(s) on %s but none could be uniquely correlated to runtime probes; interface observation is therefore not promoted beyond socket binding.", analysis.PacketsParsed, ifaceName))
+					state.DPI.Warnings = append(state.DPI.Warnings, i18n.Tf(ctx, "AF_PACKET captured %d packet(s) on %s but none could be uniquely correlated to runtime probes; interface observation is therefore not promoted beyond socket binding.", "AF_PACKET захватил %d пакетов на %s, но ни один нельзя однозначно сопоставить с runtime-пробами; поэтому подтверждение интерфейса не повышается выше socket binding.", analysis.PacketsParsed, ifaceName))
 				}
 				if analysis.ResetCount > 0 {
-					state.DPI.Evidence = append(state.DPI.Evidence, fmt.Sprintf("Packet capture contains %d TCP RST packet(s) in total; resets from closed probe ports and client-side aborts remain ordinary transport observations.", analysis.ResetCount))
+					state.DPI.Evidence = append(state.DPI.Evidence, i18n.Tf(ctx, "Packet capture contains %d TCP RST packet(s) in total; resets from closed probe ports and client-side aborts remain ordinary transport observations.", "Packet capture содержит всего %d TCP RST; reset от закрытых портов проб и client-side abort остаются обычными транспортными наблюдениями.", analysis.ResetCount))
 				}
 				tlsResetCount := countCorrelatedResetEventsFromPort(analysis.ResetEvents, uint16(c.dpiDetector.TLSPort))
 				if tlsResetCount > 0 {
 					state.DPI.RawResetObserved = true
 					state.DPI.RawResetServerPort = c.dpiDetector.TLSPort
 					state.DPI.RawResetCount = tlsResetCount
-					state.DPI.Evidence = append(state.DPI.Evidence, fmt.Sprintf("Packet capture contains %d source-port-%d TCP RST packet(s) uniquely correlated to registered diagnostic flows. The owning probe is known, but reset origin remains unattributed.", tlsResetCount, c.dpiDetector.TLSPort))
+					state.DPI.Evidence = append(state.DPI.Evidence, i18n.Tf(ctx, "Packet capture contains %d source-port-%d TCP RST packet(s) uniquely correlated to registered diagnostic flows. The owning probe is known, but reset origin remains unattributed.", "Packet capture содержит %d TCP RST с source-port-%d, однозначно сопоставленных с зарегистрированными диагностическими потоками. Проба-владелец известна, но источник reset остаётся неатрибутированным.", tlsResetCount, c.dpiDetector.TLSPort))
 				}
 				if analysis.TTLAnomalyCount > 0 {
-					state.DPI.Evidence = append(state.DPI.Evidence, fmt.Sprintf("%d captured RST packet(s) have TTL values that differ by at least 5 from same-endpoint non-RST baseline packets. This is an anomaly, not proof of injection.", analysis.TTLAnomalyCount))
+					state.DPI.Evidence = append(state.DPI.Evidence, i18n.Tf(ctx, "%d captured RST packet(s) have TTL values that differ by at least 5 from same-endpoint non-RST baseline packets. This is an anomaly, not proof of injection.", "У %d захваченных RST значение TTL отличается минимум на 5 от baseline non-RST пакетов того же endpoint. Это аномалия, а не доказательство инъекции.", analysis.TTLAnomalyCount))
 				}
 			}
 		}
 	}
 	if state.DPI.LocalInterceptionPossible {
-		state.DPI.Warnings = append(state.DPI.Warnings, "Local transparent-proxy and/or policy-routing state is present. Interface binding"+captureQualifier(state.DPI.EgressCaptureObserved)+" does not prove that local interception was bypassed, so ISP/TSPU attribution remains limited.")
+		state.DPI.Warnings = append(state.DPI.Warnings, i18n.T(ctx, "Local transparent-proxy and/or policy-routing state is present. Interface binding", "Присутствует локальный transparent-proxy и/или policy-routing. Привязка к интерфейсу")+captureQualifierWithContext(ctx, state.DPI.EgressCaptureObserved)+i18n.T(ctx, " does not prove that local interception was bypassed, so ISP/TSPU attribution remains limited.", " не доказывает обход локального перехвата, поэтому атрибуция провайдеру/ТСПУ остаётся ограниченной."))
 	}
 	return nil
 }
@@ -333,8 +338,12 @@ func countCorrelatedResetEventsFromPort(events []models.TCPResetEvidence, port u
 }
 
 func captureQualifier(observed bool) string {
+	return captureQualifierWithContext(context.Background(), observed)
+}
+
+func captureQualifierWithContext(ctx context.Context, observed bool) string {
 	if observed {
-		return " plus AF_PACKET observation on the selected interface"
+		return i18n.T(ctx, " plus AF_PACKET observation on the selected interface", " плюс наблюдение AF_PACKET на выбранном интерфейсе")
 	}
 	return ""
 }
@@ -342,6 +351,10 @@ func captureQualifier(observed bool) string {
 // getBypassDialer binds sockets to the requested interface. SO_MARK is only used when an
 // explicit fwmark->main rule is discovered; there is no universal safe fallback mark.
 func getBypassDialer(state *models.NetworkState, ifaceName string, explicitMark *int) (*net.Dialer, string) {
+	return getBypassDialerWithContext(context.Background(), state, ifaceName, explicitMark)
+}
+
+func getBypassDialerWithContext(ctx context.Context, state *models.NetworkState, ifaceName string, explicitMark *int) (*net.Dialer, string) {
 	candidateMark, candidateFound := findMainTableBypassMark(state.Routing.Rules)
 
 	dialer := &net.Dialer{
@@ -370,23 +383,27 @@ func getBypassDialer(state *models.NetworkState, ifaceName string, explicitMark 
 
 	var parts []string
 	if ifaceName != "" {
-		parts = append(parts, fmt.Sprintf("sockets are bound to interface %q with SO_BINDTODEVICE", ifaceName))
+		parts = append(parts, i18n.Tf(ctx, "sockets are bound to interface %q with SO_BINDTODEVICE", "сокеты привязаны к интерфейсу %q через SO_BINDTODEVICE", ifaceName))
 	} else {
-		parts = append(parts, "no explicit interface was requested; sockets use host routing policy")
+		parts = append(parts, i18n.T(ctx, "no explicit interface was requested; sockets use host routing policy", "явный интерфейс не запрошен; сокеты используют политику маршрутизации хоста"))
 	}
 	if explicitMark != nil {
-		parts = append(parts, fmt.Sprintf("explicit socket mark %#x is applied by user request", *explicitMark))
+		parts = append(parts, i18n.Tf(ctx, "explicit socket mark %#x is applied by user request", "явная socket mark %#x применяется по запросу пользователя", *explicitMark))
 	} else if candidateFound {
-		parts = append(parts, fmt.Sprintf("candidate fwmark %#x -> main exists but is NOT auto-applied; use --socket-mark %#x only if that mark is known to bypass local interception", candidateMark, candidateMark))
+		parts = append(parts, i18n.Tf(ctx, "candidate fwmark %#x -> main exists but is NOT auto-applied; use --socket-mark %#x only if that mark is known to bypass local interception", "найден candidate fwmark %#x -> main, но он НЕ применяется автоматически; используйте --socket-mark %#x только если известно, что эта метка обходит локальный перехват", candidateMark, candidateMark))
 	} else {
-		parts = append(parts, "no socket mark is applied")
+		parts = append(parts, i18n.T(ctx, "no socket mark is applied", "socket mark не применяется"))
 	}
 	return dialer, strings.Join(parts, "; ") + "."
 }
 
 func buildBoundResolver(dialer *net.Dialer, configured []string, ifaceName string) (*net.Resolver, string, string) {
+	return buildBoundResolverWithContext(context.Background(), dialer, configured, ifaceName)
+}
+
+func buildBoundResolverWithContext(ctx context.Context, dialer *net.Dialer, configured []string, ifaceName string) (*net.Resolver, string, string) {
 	if ifaceName == "" {
-		return net.DefaultResolver, "system_dns", "Direct-domain resolution uses the system resolver because no explicit egress interface was requested."
+		return net.DefaultResolver, "system_dns", i18n.T(ctx, "Direct-domain resolution uses the system resolver because no explicit egress interface was requested.", "Разрешение direct-domain использует системный резолвер, поскольку явный egress-интерфейс не указан.")
 	}
 	for _, raw := range configured {
 		host := raw
@@ -408,9 +425,9 @@ func buildBoundResolver(dialer *net.Dialer, configured []string, ifaceName strin
 				return dialer.DialContext(ctx, transport, server)
 			},
 		}
-		return resolver, "bound_dns", fmt.Sprintf("Direct-domain IPv4 resolution is pinned to configured resolver %s through the same bound egress socket policy.", server)
+		return resolver, "bound_dns", i18n.Tf(ctx, "Direct-domain IPv4 resolution is pinned to configured resolver %s through the same bound egress socket policy.", "IPv4-разрешение direct-domain закреплено за настроенным резолвером %s через ту же socket policy привязанного egress.", server)
 	}
-	return net.DefaultResolver, "system_dns", "No non-loopback IPv4 nameserver was available for interface-bound resolution; direct-domain resolution falls back to the system resolver. Use resolve:false in the probe manifest to eliminate this ambiguity."
+	return net.DefaultResolver, "system_dns", i18n.T(ctx, "No non-loopback IPv4 nameserver was available for interface-bound resolution; direct-domain resolution falls back to the system resolver. Use resolve:false in the probe manifest to eliminate this ambiguity.", "Для разрешения, привязанного к интерфейсу, не найден non-loopback IPv4 nameserver; direct-domain использует системный резолвер. Чтобы убрать эту неоднозначность, задайте resolve:false в манифесте проб.")
 }
 
 func findMainTableBypassMark(rules []string) (int, bool) {

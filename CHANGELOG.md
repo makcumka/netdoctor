@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added bilingual human-readable CLI output via global `--lang en|ru` (English default, Russian available) across diagnose, selftest, compare, PCAP, version, and help. JSON output remains canonical English and language-independent.
 - Added Git-tag-derived build versions and CI-gated automatic semantic versioning from Conventional Commits. Release-worthy `main` changes now create an annotated tag, generated GitHub Release notes, a Linux amd64 binary, and SHA256 checksums; stale CI runs are rejected.
 
 ## 0.2.0 — 2026-08-26

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
+
+	"github.com/maxim/netdoctor/internal/i18n"
 )
 
 func TestSelftestCommandInvalidInterfaceReturnsStructuredFailure(t *testing.T) {
@@ -53,5 +56,34 @@ func TestSelftestCommandExposesOnlyValidationFlags(t *testing.T) {
 		if cmd.Flags().Lookup(name) != nil {
 			t.Fatalf("selftest unexpectedly exposes %q", name)
 		}
+	}
+}
+
+func TestSelftestRussianTextAndCanonicalJSON(t *testing.T) {
+	ruCtx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	textCmd := NewCommand()
+	var text bytes.Buffer
+	textCmd.SetOut(&text)
+	textCmd.SetErr(&text)
+	textCmd.SetArgs([]string{"--interface", "netdoctor-interface-does-not-exist"})
+	_ = textCmd.ExecuteContext(ruCtx)
+	if !strings.Contains(text.String(), "САМОПРОВЕРКА ИЗМЕРЕНИЙ NETDOCTOR") || !strings.Contains(text.String(), "Интерфейс") {
+		t.Fatalf("Russian selftest output missing localization: %s", text.String())
+	}
+
+	jsonCmd := NewCommand()
+	var out bytes.Buffer
+	jsonCmd.SetOut(&out)
+	jsonCmd.SetErr(io.Discard)
+	jsonCmd.SetArgs([]string{"--interface", "netdoctor-interface-does-not-exist", "--json"})
+	_ = jsonCmd.ExecuteContext(ruCtx)
+	var payload struct {
+		Checks []struct{ Name, Message string } `json:"checks"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Checks) == 0 || payload.Checks[0].Name != "Interface" {
+		t.Fatalf("JSON was localized instead of remaining canonical: %#v", payload.Checks)
 	}
 }

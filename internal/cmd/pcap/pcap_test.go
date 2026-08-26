@@ -2,6 +2,7 @@ package pcap
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -159,4 +161,42 @@ func testEthernetUDP(src, dst string, srcPort, dstPort uint16, payload []byte) [
 	binary.BigEndian.PutUint16(udp[4:6], uint16(8+len(payload)))
 	copy(udp[8:], payload)
 	return frame
+}
+
+func TestPCAPTextUsesRussianWhileJSONStaysCanonical(t *testing.T) {
+	base := time.Unix(1_700_020_000, 0).UTC()
+	pcapPath := filepath.Join(t.TempDir(), "capture.pcap")
+	var data bytes.Buffer
+	writeTestPCAPGlobal(t, &data)
+	writeTestPCAPPacket(t, &data, base, testEthernetUDP("192.0.2.2", "198.51.100.2", 53000, 53, []byte{0x12, 0x34}))
+	if err := os.WriteFile(pcapPath, data.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ruCtx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	textCmd := NewCommand()
+	var text bytes.Buffer
+	textCmd.SetOut(&text)
+	textCmd.SetErr(&text)
+	textCmd.SetArgs([]string{pcapPath})
+	if err := textCmd.ExecuteContext(ruCtx); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ФОРЕНЗИКА TCP RESET В PCAP", "Файл:", "Разобрано пакетов:", "Вывод:", "Ограничения:"} {
+		if !strings.Contains(text.String(), want) {
+			t.Fatalf("Russian PCAP output missing %q:\n%s", want, text.String())
+		}
+	}
+
+	jsonCmd := NewCommand()
+	var out bytes.Buffer
+	jsonCmd.SetOut(&out)
+	jsonCmd.SetErr(&out)
+	jsonCmd.SetArgs([]string{pcapPath, "--json"})
+	if err := jsonCmd.ExecuteContext(ruCtx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "Ограничения") || !strings.Contains(out.String(), "Packet capture parsed") {
+		t.Fatalf("PCAP JSON must remain canonical English: %s", out.String())
+	}
 }

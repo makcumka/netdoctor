@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -164,5 +165,33 @@ func TestDiagnosticAnalyzer_DualStackDefaultsAreNotConflict(t *testing.T) {
 		if r.ID == "MULTIPLE_DEFAULT_ROUTES" {
 			t.Fatalf("one IPv4 + one IPv6 default is normal dual-stack, not conflict: %#v", r)
 		}
+	}
+}
+
+func TestAnalyzerUsesRussianNarrativeFromContext(t *testing.T) {
+	state := &models.NetworkState{
+		Routing: models.RoutingState{PolicyRouting: true},
+		Interfaces: map[string]interface{}{
+			"parsed":      map[string][]string{"eth0": {"192.0.2.2/24"}},
+			"parsed_ipv6": map[string][]string{},
+			"link_up":     map[string]bool{"eth0": true},
+		},
+		Routes:       []interface{}{"default via 192.0.2.1 dev eth0"},
+		Connectivity: models.ConnectivityStatus{IsOnline: true, DNSWorks: true},
+		DNS:          models.DNSConfiguration{Resolvers: []string{"1.1.1.1"}},
+	}
+	ctx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	results := NewDiagnosticAnalyzer().Analyze(ctx, state)
+	var found bool
+	for _, result := range results {
+		if result.ID == "POLICY_ROUTING_ACTIVE" {
+			found = true
+			if result.Name != "Маршрутизация по политикам" || !strings.Contains(result.Message, "маршрутизация") {
+				t.Fatalf("Russian policy-routing result not localized: %#v", result)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("policy routing result missing")
 	}
 }

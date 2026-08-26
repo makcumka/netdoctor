@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -394,7 +395,7 @@ func (d *DPIDetector) Detect(ctx context.Context, dialer *net.Dialer, resolver *
 
 	if len(d.WireGuardControls) > 0 {
 		if d.WireGuardPrivateKeyFile == "" {
-			state.Warnings = append(state.Warnings, "WireGuard controls are configured but no client private key file was supplied; authenticated WireGuard probing is skipped.")
+			state.Warnings = append(state.Warnings, i18n.T(ctx, "WireGuard controls are configured but no client private key file was supplied; authenticated WireGuard probing is skipped.", "WireGuard-контроли настроены, но файл приватного ключа клиента не указан; аутентифицированные WireGuard-пробы пропущены."))
 		} else {
 			for _, controlInfo := range d.WireGuardControls {
 				control := controlInfo
@@ -435,20 +436,20 @@ func (d *DPIDetector) Detect(ctx context.Context, dialer *net.Dialer, resolver *
 		return state.PortProbes[i].TargetName < state.PortProbes[j].TargetName
 	})
 
-	d.analyzeDNSIntegrity(&state)
-	d.analyzeDirectDifferential(&state)
-	d.analyzeDNSUDP(&state)
-	d.analyzeQUIC(&state)
-	d.analyzeWireGuard(&state)
-	d.analyzeSNI(&state)
-	d.analyzeContextualTLS(&state)
-	state.EndpointTTLProbes = d.analyzeEndpointTTLs(pingTTLs)
+	d.analyzeDNSIntegrityWithContext(ctx, &state)
+	d.analyzeDirectDifferentialWithContext(ctx, &state)
+	d.analyzeDNSUDPWithContext(ctx, &state)
+	d.analyzeQUICWithContext(ctx, &state)
+	d.analyzeWireGuardWithContext(ctx, &state)
+	d.analyzeSNIWithContext(ctx, &state)
+	d.analyzeContextualTLSWithContext(ctx, &state)
+	state.EndpointTTLProbes = d.analyzeEndpointTTLsWithContext(ctx, pingTTLs)
 
 	if len(d.QUICControls) == 0 {
-		state.Warnings = append(state.Warnings, "QUIC censorship is not inferred because no protocol-valid HTTP/3 controls are configured.")
+		state.Warnings = append(state.Warnings, i18n.T(ctx, "QUIC censorship is not inferred because no protocol-valid HTTP/3 controls are configured.", "Вывод о цензуре QUIC не выполняется: корректные HTTP/3-контроли не настроены."))
 	}
 	if len(d.WireGuardControls) == 0 {
-		state.Warnings = append(state.Warnings, "WireGuard censorship is not inferred because no authenticated responder controls are configured.")
+		state.Warnings = append(state.Warnings, i18n.T(ctx, "WireGuard censorship is not inferred because no authenticated responder controls are configured.", "Вывод о цензуре WireGuard не выполняется: аутентифицированные responder-контроли не настроены."))
 	}
 
 	signalCount := 0
@@ -495,7 +496,7 @@ func (d *DPIDetector) Detect(ctx context.Context, dialer *net.Dialer, resolver *
 		state.DifferentialSignalObserved = false
 	}
 
-	state.Summary = d.generateSummary(&state)
+	state.Summary = d.generateSummaryWithContext(ctx, &state)
 	return state
 }
 
@@ -663,6 +664,10 @@ func parseDNSWireAResponse(wire []byte, expectedID uint16, domain string) ([]str
 }
 
 func (d *DPIDetector) analyzeDNSIntegrity(state *models.DPIState) {
+	d.analyzeDNSIntegrityWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeDNSIntegrityWithContext(ctx context.Context, state *models.DPIState) {
 	counts := make(map[string]int)
 	domainsByIP := make(map[string][]string)
 	familiesByIP := make(map[string]map[string]bool)
@@ -726,11 +731,11 @@ func (d *DPIDetector) analyzeDNSIntegrity(state *models.DPIState) {
 			state.DNSInterferenceScope = "suspected_group_selective"
 		}
 
-		state.Evidence = append(state.Evidence, fmt.Sprintf("Plaintext DNS on the tested egress converged to %s for %d suspected domains across %d independently labelled service families (%s), while both independent HTTPS DNS controls returned different A records for every member of that converged group. Scope=%s. This is a strong differential signal of DNS-answer interference/redirect; ordinary resolver/CDN diversity or a single service family is insufficient to trigger it.", bestIP, bestCount, bestFamilies, strings.Join(domains, ", "), state.DNSInterferenceScope))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "Plaintext DNS on the tested egress converged to %s for %d suspected domains across %d independently labelled service families (%s), while both independent HTTPS DNS controls returned different A records for every member of that converged group. Scope=%s. This is a strong differential signal of DNS-answer interference/redirect; ordinary resolver/CDN diversity or a single service family is insufficient to trigger it.", "Обычный DNS на проверяемом egress сошёлся к %s для %d подозреваемых доменов из %d независимо размеченных семейств сервисов (%s), тогда как оба независимых HTTPS DNS-контроля вернули другие A-записи для каждого домена группы. Область=%s. Это сильный дифференциальный сигнал изменения/перенаправления DNS; обычной разницы resolver/CDN или одного семейства сервисов недостаточно.", bestIP, bestCount, bestFamilies, strings.Join(domains, ", "), state.DNSInterferenceScope))
 		for i := range state.DirectProbes {
 			if domainSet[state.DirectProbes[i].Domain] {
 				state.DirectProbes[i].ResolutionSuspect = true
-				state.DirectProbes[i].FailureInterpretation = strings.TrimSpace(state.DirectProbes[i].FailureInterpretation + " The domain belongs to a converged DNS-anomaly group and is excluded from transport/TLS censorship inference.")
+				state.DirectProbes[i].FailureInterpretation = strings.TrimSpace(state.DirectProbes[i].FailureInterpretation + i18n.T(ctx, " The domain belongs to a converged DNS-anomaly group and is excluded from transport/TLS censorship inference.", " Домен относится к группе со сходящейся DNS-аномалией и исключён из выводов о транспортной/TLS-цензуре."))
 			}
 		}
 	}
@@ -762,6 +767,10 @@ func setsOverlap(a, b []string) bool {
 }
 
 func (d *DPIDetector) analyzeDirectDifferential(state *models.DPIState) {
+	d.analyzeDirectDifferentialWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeDirectDifferentialWithContext(ctx context.Context, state *models.DPIState) {
 	failedIPs := make(map[string]bool)
 	failedFamilies := make(map[string]bool)
 	controlFamilies := make(map[string]bool)
@@ -793,15 +802,19 @@ func (d *DPIDetector) analyzeDirectDifferential(state *models.DPIState) {
 	// distinct destination IPs and two independent service families, plus two control families.
 	if len(failedIPs) >= 2 && len(failedFamilies) >= 2 && len(controlFamilies) >= 2 {
 		state.SelectiveIPFiltering = true
-		state.Evidence = append(state.Evidence, fmt.Sprintf("Pre-TLS failures reproduced across %d destination IPs and %d suspected service families while %d control families completed TCP/TLS.", len(failedIPs), len(failedFamilies), len(controlFamilies)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "Pre-TLS failures reproduced across %d destination IPs and %d suspected service families while %d control families completed TCP/TLS.", "Ошибки до TLS воспроизвелись на %d IP назначения и %d подозреваемых семействах сервисов, тогда как %d контрольных семейств завершили TCP/TLS.", len(failedIPs), len(failedFamilies), len(controlFamilies)))
 	}
 
 	if foreignControlSuccess {
-		state.Evidence = append(state.Evidence, "Foreign control google.com completed TCP/TLS; a blanket foreign-IP whitelist/drop model is not supported by this measurement.")
+		state.Evidence = append(state.Evidence, i18n.T(ctx, "Foreign control google.com completed TCP/TLS; a blanket foreign-IP whitelist/drop model is not supported by this measurement.", "Зарубежный контроль google.com успешно завершил TCP/TLS; измерение не поддерживает модель общего whitelist/drop для зарубежных IP."))
 	}
 }
 
 func (d *DPIDetector) analyzeContextualTLS(state *models.DPIState) {
+	d.analyzeContextualTLSWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeContextualTLSWithContext(ctx context.Context, state *models.DPIState) {
 	failedFamilies := make(map[string]bool)
 	controlFamilies := make(map[string]bool)
 	for _, probe := range state.DirectProbes {
@@ -834,11 +847,15 @@ func (d *DPIDetector) analyzeContextualTLS(state *models.DPIState) {
 	// This avoids promoting one CDN/service-family quirk into a general TLS-path signal.
 	if len(failedFamilies) >= 3 && len(controlFamilies) >= 2 && len(alternateTargets) >= 2 && len(alternateSNIs) >= 2 {
 		state.ContextualTLSInterference = true
-		state.Evidence = append(state.Evidence, fmt.Sprintf("TLS-stage failures reproduced across %d suspected service families while %d control families completed TLS; the suspected SNI set also completed TLS across %d alternate destination IP groups and %d distinct SNI names. The anomaly is destination-context dependent, not SNI-only.", len(failedFamilies), len(controlFamilies), len(alternateTargets), len(alternateSNIs)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "TLS-stage failures reproduced across %d suspected service families while %d control families completed TLS; the suspected SNI set also completed TLS across %d alternate destination IP groups and %d distinct SNI names. The anomaly is destination-context dependent, not SNI-only.", "Ошибки на стадии TLS воспроизвелись в %d подозреваемых семействах сервисов, тогда как %d контрольных семейств завершили TLS; набор подозреваемых SNI также завершил TLS на %d группах альтернативных IP назначения и %d различных SNI. Аномалия зависит от контекста назначения, а не только от SNI.", len(failedFamilies), len(controlFamilies), len(alternateTargets), len(alternateSNIs)))
 	}
 }
 
 func (d *DPIDetector) analyzeDNSUDP(state *models.DPIState) {
+	d.analyzeDNSUDPWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeDNSUDPWithContext(ctx context.Context, state *models.DPIState) {
 	udpTotal, udpOK, udpTransportFailures, udpValidationErrors := 0, 0, 0, 0
 	tcpTotal, tcpOK := 0, 0
 	for _, p := range state.PortProbes {
@@ -864,16 +881,20 @@ func (d *DPIDetector) analyzeDNSUDP(state *models.DPIState) {
 	state.UDPProbeReliable = udpTotal >= 2 && tcpTotal >= 2 && tcpOK == tcpTotal
 	if state.UDPProbeReliable && udpOK == 0 && udpTransportFailures == udpTotal {
 		state.L4UDPRestricted = true
-		state.Evidence = append(state.Evidence, "Protocol-valid DNS queries had transport-level failure over UDP/53 to both controls while the same DNS queries succeeded over TCP/53.")
+		state.Evidence = append(state.Evidence, i18n.T(ctx, "Protocol-valid DNS queries had transport-level failure over UDP/53 to both controls while the same DNS queries succeeded over TCP/53.", "Корректные DNS-запросы получили транспортную ошибку по UDP/53 на обоих контролях, тогда как те же запросы успешно прошли по TCP/53."))
 	} else if state.UDPProbeReliable && udpOK > 0 {
-		state.Evidence = append(state.Evidence, "At least one protocol-valid public DNS UDP/53 probe succeeded; blanket UDP/53 transport impairment is not supported.")
+		state.Evidence = append(state.Evidence, i18n.T(ctx, "At least one protocol-valid public DNS UDP/53 probe succeeded; blanket UDP/53 transport impairment is not supported.", "Минимум одна корректная публичная DNS-проба по UDP/53 успешна; общий транспортный сбой UDP/53 не подтверждается."))
 	}
 	if udpValidationErrors > 0 {
-		state.Warnings = append(state.Warnings, fmt.Sprintf("%d UDP DNS control probe(s) received/processed traffic but failed DNS-message validation; this is not classified as L4 UDP suppression.", udpValidationErrors))
+		state.Warnings = append(state.Warnings, i18n.Tf(ctx, "%d UDP DNS control probe(s) received/processed traffic but failed DNS-message validation; this is not classified as L4 UDP suppression.", "%d контрольных UDP DNS-проб получили/обработали трафик, но не прошли валидацию DNS-сообщения; это не классифицируется как подавление UDP на L4.", udpValidationErrors))
 	}
 }
 
 func (d *DPIDetector) analyzeSNI(state *models.DPIState) {
+	d.analyzeSNIWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeSNIWithContext(ctx context.Context, state *models.DPIState) {
 	perTarget := make(map[string][]models.SNITestResult)
 	for _, result := range state.SNIResults {
 		perTarget[result.TargetName] = append(perTarget[result.TargetName], result)
@@ -915,7 +936,7 @@ func (d *DPIDetector) analyzeSNI(state *models.DPIState) {
 	state.SNIControlPassed = controlTargets > 0
 	state.SNIBlocking = differentialTargets >= 2
 	if state.SNIBlocking {
-		state.Evidence = append(state.Evidence, fmt.Sprintf("SNI-dependent TLS interference reproduced on %d destination IPs: control SNIs succeeded while multiple suspected SNIs consistently reset/timed out.", differentialTargets))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "SNI-dependent TLS interference reproduced on %d destination IPs: control SNIs succeeded while multiple suspected SNIs consistently reset/timed out.", "TLS-вмешательство, зависящее от SNI, воспроизвелось на %d IP назначения: контрольные SNI успешны, тогда как несколько подозреваемых SNI стабильно получают reset/timeout.", differentialTargets))
 	} else if controlTargets > 0 {
 		blockedSuccess := 0
 		for _, result := range state.SNIResults {
@@ -924,7 +945,7 @@ func (d *DPIDetector) analyzeSNI(state *models.DPIState) {
 			}
 		}
 		if blockedSuccess > 0 {
-			state.Evidence = append(state.Evidence, fmt.Sprintf("%d suspected/blocked SNI probes completed TLS on control destination IPs; SNI alone is insufficient to explain the observed blocking.", blockedSuccess))
+			state.Evidence = append(state.Evidence, i18n.Tf(ctx, "%d suspected/blocked SNI probes completed TLS on control destination IPs; SNI alone is insufficient to explain the observed blocking.", "%d подозреваемых SNI-проб успешно завершили TLS на контрольных IP назначения; одного SNI недостаточно для объяснения наблюдаемого нарушения.", blockedSuccess))
 		}
 	}
 
@@ -992,7 +1013,7 @@ func (d *DPIDetector) probeDirectService(ctx context.Context, dialer *net.Dialer
 		if res.Status != first.Status || res.FailureStage != first.FailureStage || res.ErrorClass != first.ErrorClass {
 			return models.DirectServiceProbe{
 				Domain: domain, ResolvedIP: targetIP, ResolutionSource: resolutionSourceUsed, ResolutionError: resolutionError,
-				Status: "TRANSIENT_FAILURE", EndToEndFailed: false, FailureInterpretation: "Probe outcome changed across 3 attempts; excluded from censorship inference", ErrorClass: "INCONSISTENT", Attempts: attempts,
+				Status: "TRANSIENT_FAILURE", EndToEndFailed: false, FailureInterpretation: i18n.T(ctx, "Probe outcome changed across 3 attempts; excluded from censorship inference", "Результат пробы менялся между 3 попытками; исключено из выводов о цензуре"), ErrorClass: "INCONSISTENT", Attempts: attempts,
 			}
 		}
 	}
@@ -1011,7 +1032,7 @@ func (d *DPIDetector) probeDirectOnce(ctx context.Context, dialer *net.Dialer, d
 		res.FailureStage = "TCP"
 		res.ErrorClass = classifyNetworkError(err)
 		res.Status = "TCP_" + res.ErrorClass
-		res.FailureInterpretation = "TCP connection failed; this observation alone does not identify censorship or the drop location"
+		res.FailureInterpretation = i18n.T(ctx, "TCP connection failed; this observation alone does not identify censorship or the drop location", "TCP-соединение не установлено; одного этого наблюдения недостаточно для определения цензуры или места потери")
 		res.ErrorMsg = err.Error()
 		return res
 	}
@@ -1027,7 +1048,7 @@ func (d *DPIDetector) probeDirectOnce(ctx context.Context, dialer *net.Dialer, d
 		res.FailureStage = "TLS"
 		res.ErrorClass, res.ResetObserved = classifyTLSError(err)
 		res.Status = "TLS_" + res.ErrorClass
-		res.FailureInterpretation = "TLS handshake failed after TCP connection; DPI is one possible cause, but endpoint/network/TLS failures must be excluded with controls"
+		res.FailureInterpretation = i18n.T(ctx, "TLS handshake failed after TCP connection; DPI is one possible cause, but endpoint/network/TLS failures must be excluded with controls", "TLS handshake завершился ошибкой после установки TCP; DPI — одна из возможных причин, но ошибки endpoint/сети/TLS должны быть исключены контрольными пробами")
 		res.ErrorMsg = err.Error()
 		return res
 	}
@@ -1041,7 +1062,7 @@ func (d *DPIDetector) probeDirectOnce(ctx context.Context, dialer *net.Dialer, d
 		res.ErrorClass = "WRITE_ERROR"
 		res.Status = "HTTP_ERROR"
 		res.ErrorMsg = err.Error()
-		res.FailureInterpretation = "TLS succeeded but HTTP request write failed"
+		res.FailureInterpretation = i18n.T(ctx, "TLS succeeded but HTTP request write failed", "TLS успешен, но запись HTTP-запроса завершилась ошибкой")
 		return res
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(tlsConn), nil)
@@ -1051,7 +1072,7 @@ func (d *DPIDetector) probeDirectOnce(ctx context.Context, dialer *net.Dialer, d
 		res.ErrorClass = "READ_ERROR"
 		res.Status = "HTTP_ERROR"
 		res.ErrorMsg = err.Error()
-		res.FailureInterpretation = "TLS succeeded but no valid HTTP response was received"
+		res.FailureInterpretation = i18n.T(ctx, "TLS succeeded but no valid HTTP response was received", "TLS успешен, но корректный HTTP-ответ не получен")
 		return res
 	}
 	defer resp.Body.Close()
@@ -1354,12 +1375,16 @@ func (d *DPIDetector) probeSNIOnce(ctx context.Context, dialer *net.Dialer, targ
 }
 
 func (d *DPIDetector) analyzeEndpointTTLs(pingTTLs map[string]int) []models.EndpointTTLProbe {
+	return d.analyzeEndpointTTLsWithContext(context.Background(), pingTTLs)
+}
+
+func (d *DPIDetector) analyzeEndpointTTLsWithContext(ctx context.Context, pingTTLs map[string]int) []models.EndpointTTLProbe {
 	probes := make([]models.EndpointTTLProbe, 0, len(pingTTLs))
 	for ip, ttl := range pingTTLs {
 		hops := estimateHops(ttl)
 		probes = append(probes, models.EndpointTTLProbe{
 			Target: ip, ResponseTTL: ttl, EstimatedHops: hops,
-			Description: fmt.Sprintf("Endpoint reply TTL; approximate path length %d hops (initial TTL inferred, not observed)", hops),
+			Description: i18n.Tf(ctx, "Endpoint reply TTL; approximate path length %d hops (initial TTL inferred, not observed)", "TTL ответа endpoint; приблизительная длина пути %d hop (начальный TTL оценён, а не наблюдается напрямую)", hops),
 		})
 	}
 	sort.Slice(probes, func(i, j int) bool { return probes[i].Target < probes[j].Target })
@@ -1380,31 +1405,35 @@ func estimateHops(ttl int) int {
 }
 
 func (d *DPIDetector) generateSummary(state *models.DPIState) string {
+	return d.generateSummaryWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) generateSummaryWithContext(ctx context.Context, state *models.DPIState) string {
 	var signals []string
 	if state.DNSAnswerInterference {
-		signals = append(signals, "plaintext DNS answer interference versus HTTPS DNS control")
+		signals = append(signals, i18n.T(ctx, "plaintext DNS answer interference versus HTTPS DNS control", "искажение ответов обычного DNS относительно HTTPS DNS-контроля"))
 	}
 	if state.SelectiveIPFiltering {
-		signals = append(signals, "selective pre-TLS reachability differences")
+		signals = append(signals, i18n.T(ctx, "selective pre-TLS reachability differences", "выборочные различия доступности до TLS"))
 	}
 	if state.ContextualTLSInterference {
-		signals = append(signals, "destination-context TLS-stage interference")
+		signals = append(signals, i18n.T(ctx, "destination-context TLS-stage interference", "TLS-вмешательство, зависящее от назначения"))
 	}
 	if state.L4UDPRestricted {
-		signals = append(signals, "UDP/53 impairment relative to TCP/53 controls")
+		signals = append(signals, i18n.T(ctx, "UDP/53 impairment relative to TCP/53 controls", "нарушение UDP/53 относительно контролей TCP/53"))
 	}
 	if state.QUICRestricted {
-		signals = append(signals, "HTTP/3 QUIC impairment relative to HTTPS/TCP controls")
+		signals = append(signals, i18n.T(ctx, "HTTP/3 QUIC impairment relative to HTTPS/TCP controls", "нарушение HTTP/3 QUIC относительно HTTPS/TCP-контролей"))
 	}
 	if state.SNIBlocking {
-		signals = append(signals, "reproducible SNI-dependent TLS interference")
+		signals = append(signals, i18n.T(ctx, "reproducible SNI-dependent TLS interference", "воспроизводимое TLS-вмешательство, зависящее от SNI"))
 	}
 	if len(signals) == 0 {
-		return "No censorship mechanism was proven by the current comparative probes. Individual endpoint failures may still be present; inspect the raw stage results."
+		return i18n.T(ctx, "No censorship mechanism was proven by the current comparative probes. Individual endpoint failures may still be present; inspect the raw stage results.", "Текущие сравнительные пробы не доказали ни один механизм цензуры. Ошибки отдельных endpoint всё ещё могут присутствовать; проверьте исходные результаты стадий.")
 	}
 	var sb bytes.Buffer
-	sb.WriteString("Observed filtering signals: ")
+	sb.WriteString(i18n.T(ctx, "Observed filtering signals: ", "Наблюдаемые сигналы фильтрации: "))
 	sb.WriteString(strings.Join(signals, "; "))
-	sb.WriteString(". These are differential observations, not proof of a specific ISP device or physical drop location.")
+	sb.WriteString(i18n.T(ctx, ". These are differential observations, not proof of a specific ISP device or physical drop location.", ". Это дифференциальные наблюдения, а не доказательство конкретного устройства провайдера или физического места потери."))
 	return sb.String()
 }

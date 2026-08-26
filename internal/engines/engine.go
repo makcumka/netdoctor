@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 )
 
@@ -106,7 +107,7 @@ func NewDiagnosticEngine() *DiagnosticEngine {
 				var vpn, down bool
 				var evidence []string
 				for _, r := range curr {
-					if r.Name == "VPN Status" && strings.Contains(r.Message, "Mode: Full") {
+					if r.ID == "VPN_STATUS" && fmt.Sprint(r.Details["mode"]) == "Full" {
 						vpn = true
 						evidence = append(evidence, r.Message)
 					}
@@ -125,7 +126,7 @@ func NewDiagnosticEngine() *DiagnosticEngine {
 			Condition: func(curr []models.CheckResult) (bool, []string) {
 				var evidence []string
 				for _, r := range curr {
-					if r.Name == "DNS Service" && r.Status == models.StatusError {
+					if (r.ID == "DNS_STATUS" || r.ID == "DNS_MISSING") && r.Status == models.StatusError {
 						evidence = append(evidence, r.Message)
 					}
 				}
@@ -157,13 +158,14 @@ func (e *DiagnosticEngine) Diagnose(ctx context.Context, results []models.CheckR
 	var matched []models.Cause
 	for _, rule := range e.Rules {
 		if ok, evidence := rule.Condition(results); ok {
+			rule = localizeRule(ctx, rule)
 			score := rule.Weight + float64(len(evidence))*1.5
 			matched = append(matched, models.Cause{ID: rule.ID, Title: rule.Name, RootCause: rule.RootCause, Evidence: evidence, FixSuggestions: rule.FixSuggestions, FixAction: rule.FixAction, FixArgs: rule.FixArgs, Score: score})
 		}
 	}
 	sort.Slice(matched, func(i, j int) bool { return matched[i].Score > matched[j].Score })
 	if len(matched) == 0 {
-		return models.Diagnosis{PrimaryCause: models.Cause{Title: "No Known Root Cause Matched", RootCause: "The current rule set found no sufficiently supported issue pattern.", FixSuggestions: []string{"Inspect raw observations if symptoms persist."}}, EvidenceScore: 0, Explanation: "No diagnostic rule matched. This is not proof that the network is healthy."}
+		return models.Diagnosis{PrimaryCause: models.Cause{Title: i18n.T(ctx, "No Known Root Cause Matched", "Известная первопричина не определена"), RootCause: i18n.T(ctx, "The current rule set found no sufficiently supported issue pattern.", "Текущий набор правил не нашёл достаточно подтверждённого шаблона проблемы."), FixSuggestions: []string{i18n.T(ctx, "Inspect raw observations if symptoms persist.", "Если симптомы сохраняются, проверьте исходные наблюдения.")}}, EvidenceScore: 0, Explanation: i18n.T(ctx, "No diagnostic rule matched. This is not proof that the network is healthy.", "Ни одно диагностическое правило не сработало. Это не является доказательством исправности сети.")}
 	}
 	primary := matched[0]
 	var secondary []models.Cause
@@ -174,8 +176,38 @@ func (e *DiagnosticEngine) Diagnose(ctx context.Context, results []models.CheckR
 	evidenceText = strings.TrimRight(evidenceText, ".")
 	return models.Diagnosis{
 		PrimaryCause: primary, SecondaryCauses: secondary, EvidenceScore: primary.Score,
-		Explanation: fmt.Sprintf("Top rule-ranked hypothesis is '%s' (rule-rank score %.1f): %s.", primary.Title, primary.Score, evidenceText),
+		Explanation: i18n.Tf(ctx, "Top rule-ranked hypothesis is '%s' (rule-rank score %.1f): %s.", "Гипотеза с наивысшим рейтингом правил — '%s' (рейтинг %.1f): %s.", primary.Title, primary.Score, evidenceText),
 	}
+}
+
+func localizeRule(ctx context.Context, rule Rule) Rule {
+	if !i18n.IsRussian(ctx) {
+		return rule
+	}
+	type translated struct {
+		name, root string
+		fixes      []string
+	}
+	translations := map[string]translated{
+		"DPI_MULTIPLE_SIGNALS":             {"Несколько независимых сигналов фильтрации", "Несколько независимых семейств протоколов/контролей указывают на вмешательство в сетевой путь. Эти измерения сами по себе не определяют конкретное устройство ТСПУ или физическое местоположение фильтра.", []string{"Повторить измерение с отключёнными локальными прозрачными прокси", "Сравнить со второй сетью или контролируемым VPN-путём", "Использовать packet capture, если требуется атрибуция reset/drop"}},
+		"DPI_DNS_INTERFERENCE":             {"Искажение ответов обычного DNS", "Несколько несвязанных подозреваемых доменов сходятся к одному адресу обычного DNS на проверяемом пути, тогда как два независимых HTTPS DNS-контроля возвращают другие A-записи. Это сильное дифференциальное свидетельство изменения или перенаправления DNS-ответов где-то на проверяемом пути; обычной CDN-разницы между резолверами недостаточно для срабатывания правила.", []string{"Сравнить со вторым DoH-провайдером или другой сетью", "Использовать DoH/DoT для разрешения имён", "Повторить с отключёнными локальными правилами прозрачного прокси перед атрибуцией провайдеру"}},
+		"DPI_SELECTIVE_IP":                 {"Выборочное вмешательство в доступность IP/префиксов", "Несколько подозреваемых целей завершаются ошибкой до TLS, тогда как несколько контролей доступны. Это согласуется с выборочной фильтрацией IP/префиксов, routing blackhole или другой проблемой сетевого пути, зависящей от назначения.", []string{"Повторить для нескольких IP каждого сервиса", "Сравнить traceroute/TCP из другой сети", "Исключить локальный firewall/TUN policy перед атрибуцией провайдеру"}},
+		"DPI_CONTEXTUAL_TLS":               {"TLS-вмешательство в контексте назначения", "Несколько подозреваемых сервисов устанавливают TCP, но стабильно завершаются ошибкой на TLS; прямые контроли успешны, а те же подозреваемые SNI проходят TLS на альтернативных IP. Это указывает на вмешательство, зависящее от назначения, а не на глобальное SNI-only правило.", []string{"Повторить для нескольких IP каждого затронутого сервиса", "Сравнить ту же матрицу через другого провайдера/VPN", "Использовать packet capture для различения silent drop и TLS-поведения endpoint"}},
+		"DPI_SNI":                          {"TLS-вмешательство, зависящее от SNI", "Сравнительные TLS-пробы на одном назначении показывают воспроизводимую зависимость от SNI в ClientHello. Это сильное свидетельство SNI-aware вмешательства без доказательства того, какое устройство его создаёт.", []string{"Повторить с packet capture для различения reset и silent drop", "Проверить ECH там, где он поддерживается", "Сравнить ту же SNI-матрицу через независимый сетевой путь"}},
+		"DPI_UDP53":                        {"Нарушение UDP/53", "Корректные DNS-контроли проходят по TCP/53, но не проходят по UDP/53, что подтверждает специфическое нарушение UDP/53 на проверяемом пути.", []string{"Подтвердить вторым резолвером и другой сетью", "Использовать TCP/DoT/DoH, когда UDP DNS недоступен", "Не переносить этот результат на QUIC или WireGuard без корректных протокольных контролей"}},
+		"DPI_QUIC":                         {"Нарушение пути HTTP/3 QUIC", "Корректные HTTP/3-контроли завершаются транспортной ошибкой QUIC на независимых domain/IP endpoint, тогда как HTTPS/TCP к тем же endpoint стабильно успешен. Это согласуется с нарушением QUIC-пути UDP/443 без доказательства конкретного устройства или политики.", []string{"Повторить через второй сетевой путь", "Сравнить с отключённым локальным прозрачным прокси", "Проверить packet capture на исходящий QUIC и ICMP/UDP ошибки", "Не переносить результат на все UDP-протоколы"}},
+		"WIREGUARD_HANDSHAKE_DIFFERENTIAL": {"Дифференциальный тест WireGuard handshake", "Аутентифицированные WireGuard handshake не проходят на независимых контролях при здоровом HTTPS/TCP baseline на тех же IP. Причиной может быть специфическое вмешательство в WireGuard-путь, но без серверной телеметрии нельзя исключить недоступность responder или ошибку конфигурации peer.", []string{"Проверить оба диагностических responder по серверной телеметрии", "Убедиться, что публичный ключ клиента настроен на каждом responder", "Повторить через другой сетевой путь", "Не обозначать результат как цензуру без подтверждения здоровья responder"}},
+		"TRANSPARENT_PROXY":                {"Обнаружен локальный прозрачный прокси", "Активны локальные правила REDIRECT/TPROXY, которые могут менять путь или результат цензурных проб.", []string{"Проверить nftables/iptables и policy routing", "Повторить прямые тесты с отключённым прокси", "Проверить привязку интерфейса и исключения mark"}},
+		"CONNTRACK_EXHAUSTED":              {"Исчерпание таблицы conntrack", "Таблица conntrack ядра почти заполнена и может мешать созданию новых соединений.", []string{"Исследовать нагрузку соединений до увеличения лимитов", "Проверить nf_conntrack_count и активные потоки"}},
+		"FIREWALL_OUTPUT":                  {"Локальная фильтрация OUTPUT", "Локальные правила OUTPUT drop/reject могут объяснять ошибки удалённых проб.", []string{"Проверить счётчики правил перед изменением firewall policy", "Временно изолировать соответствующее правило в контролируемом тесте"}},
+		"VPN_DEFAULT_ROUTE_BROKEN":         {"Нарушен маршрут по умолчанию через VPN", "Активен full-tunnel VPN-маршрут, при этом контрольные проверки доступности завершаются ошибкой.", []string{"Проверить доступность VPN peer", "Проверить маршруты и firewall policy", "Проверить без VPN"}},
+		"DNS_FAILURE":                      {"Ошибка DNS", "Настроенное DNS-разрешение завершилось ошибкой во время измерения.", []string{"Проверить /etc/resolv.conf и systemd-resolved", "Проверить настроенный резолвер напрямую"}},
+		"NO_DEFAULT_ROUTE":                 {"Нет маршрута по умолчанию", "В основной таблице маршрутизации отсутствует маршрут по умолчанию.", []string{"Проверить состояние DHCP/network-manager", "Проверить таблицы policy routing перед добавлением маршрута"}},
+	}
+	if tr, ok := translations[rule.ID]; ok {
+		rule.Name, rule.RootCause, rule.FixSuggestions = tr.name, tr.root, tr.fixes
+	}
+	return rule
 }
 
 func (e *DiagnosticEngine) Run(ctx context.Context, results []models.CheckResult) models.Diagnosis {

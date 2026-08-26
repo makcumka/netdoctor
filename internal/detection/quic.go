@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/pkg/models"
 	quic "github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
@@ -239,6 +240,10 @@ func isQUICTransportFailure(class string) bool {
 }
 
 func (d *DPIDetector) analyzeQUIC(state *models.DPIState) {
+	d.analyzeQUICWithContext(context.Background(), state)
+}
+
+func (d *DPIDetector) analyzeQUICWithContext(ctx context.Context, state *models.DPIState) {
 	if len(state.QUICProbes) < 2 {
 		return
 	}
@@ -270,10 +275,10 @@ func (d *DPIDetector) analyzeQUIC(state *models.DPIState) {
 	state.QUICProbeReliable = independentControls && baselineOK == len(state.QUICProbes)
 	if state.QUICProbeReliable && quicOK == 0 && transportFailures == len(state.QUICProbes) {
 		state.QUICRestricted = true
-		state.Evidence = append(state.Evidence, fmt.Sprintf("Protocol-valid HTTP/3 probes failed at QUIC transport on %d independent controls while HTTPS/TCP to the same resolved endpoints succeeded 3/3. This supports UDP/443 QUIC-path impairment, not blanket UDP suppression.", len(state.QUICProbes)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "Protocol-valid HTTP/3 probes failed at QUIC transport on %d independent controls while HTTPS/TCP to the same resolved endpoints succeeded 3/3. This supports UDP/443 QUIC-path impairment, not blanket UDP suppression.", "Корректные HTTP/3-пробы завершились транспортной ошибкой QUIC на %d независимых контролях, тогда как HTTPS/TCP к тем же endpoint успешен 3/3. Это подтверждает нарушение QUIC-пути UDP/443, но не общее подавление UDP.", len(state.QUICProbes)))
 	} else if state.QUICProbeReliable && quicOK > 0 {
-		state.Evidence = append(state.Evidence, fmt.Sprintf("HTTP/3 over QUIC succeeded on %d/%d independent controls after a stable HTTPS/TCP baseline; blanket QUIC/UDP-443 suppression is not supported.", quicOK, len(state.QUICProbes)))
+		state.Evidence = append(state.Evidence, i18n.Tf(ctx, "HTTP/3 over QUIC succeeded on %d/%d independent controls after a stable HTTPS/TCP baseline; blanket QUIC/UDP-443 suppression is not supported.", "HTTP/3 поверх QUIC успешен на %d/%d независимых контролях после стабильного HTTPS/TCP baseline; общее подавление QUIC/UDP-443 не подтверждается.", quicOK, len(state.QUICProbes)))
 	} else if baselineOK == len(state.QUICProbes) && !independentControls {
-		state.Warnings = append(state.Warnings, "QUIC controls are not independent (need at least two distinct domains and two distinct destination IPs); no strong QUIC filtering inference is made.")
+		state.Warnings = append(state.Warnings, i18n.T(ctx, "QUIC controls are not independent (need at least two distinct domains and two distinct destination IPs); no strong QUIC filtering inference is made.", "QUIC-контроли не независимы (нужно минимум два разных домена и два разных IP назначения); сильный вывод о фильтрации QUIC не выполняется."))
 	}
 }

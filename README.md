@@ -72,6 +72,24 @@ After the `ci` workflow succeeds for the current `main` HEAD, `.github/workflows
 
 A release-worthy change creates an annotated `vMAJOR.MINOR.PATCH` tag and a GitHub Release with generated notes, `netdoctor-linux-amd64`, and `SHA256SUMS`. The workflow refuses stale CI runs, so it never tags an older commit after `main` has moved forward.
 
+## Output language
+
+Netdoctor supports two human-readable output languages through the global `--lang` flag:
+
+```bash
+./netdoctor --lang en diagnose -i wlo1 --probe-manifest ./configs/default-probes.json
+./netdoctor --lang ru diagnose -i wlo1 --probe-manifest ./configs/default-probes.json
+
+# Persistent global flags may also follow the subcommand:
+./netdoctor diagnose --lang ru -i wlo1 --probe-manifest ./configs/default-probes.json
+./netdoctor --lang ru selftest -i wlo1 --probe-manifest ./configs/default-probes.json
+./netdoctor --lang ru --help
+```
+
+The default is `en`. Supported values are only `en` and `ru` (English/Russian aliases such as `english`, `russian`, and `русский` are accepted by the parser). The selected language applies to human-readable reports, self-test output, semantic comparison, PCAP forensics, version text, diagnostics, and help. Technical protocol/status identifiers remain stable.
+
+`--json` is deliberately language-independent: JSON keys, enum/status values, and narrative fields remain in canonical English even when `--lang ru` is supplied. This preserves scripts, stored baselines, `compare`, and schema compatibility.
+
 ## Usage
 
 Start with `selftest`. Ordinary diagnosis does not require elevated privileges on systems where the requested socket options are permitted. Packet capture via `--pcap-out` specifically requires `CAP_NET_RAW` or equivalent privileges.

@@ -3,10 +3,12 @@ package selftest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/maxim/netdoctor/internal/collectors"
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +22,9 @@ func NewCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if asJSON {
+				ctx = i18n.WithLanguage(ctx, i18n.English)
+			}
 			var cancel context.CancelFunc
 			if timeout > 0 {
 				ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -33,21 +38,21 @@ func NewCommand() *cobra.Command {
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), string(data))
 				if !report.Ready {
-					return fmt.Errorf("measurement selftest failed")
+					return errors.New(i18n.T(cmd.Context(), "measurement selftest failed", "самопроверка измерений завершилась ошибкой"))
 				}
 				return nil
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "NETDOCTOR MEASUREMENT SELFTEST")
+			fmt.Fprintln(out, i18n.T(cmd.Context(), "NETDOCTOR MEASUREMENT SELFTEST", "САМОПРОВЕРКА ИЗМЕРЕНИЙ NETDOCTOR"))
 			for _, check := range report.Checks {
 				fmt.Fprintf(out, "[%s] %-20s %s\n", check.Status, check.Name+":", check.Message)
 			}
 			if report.Ready {
-				fmt.Fprintln(out, "\nREADY: required measurement prerequisites passed. WARN items remain limitations, not failures.")
+				fmt.Fprintln(out, i18n.T(cmd.Context(), "\nREADY: required measurement prerequisites passed. WARN items remain limitations, not failures.", "\nГОТОВО: обязательные предварительные проверки пройдены. WARN означает ограничения, а не ошибку."))
 				return nil
 			}
-			fmt.Fprintln(out, "\nNOT READY: fix ERROR items before relying on the requested measurement setup.")
-			return fmt.Errorf("measurement selftest failed")
+			fmt.Fprintln(out, i18n.T(cmd.Context(), "\nNOT READY: fix ERROR items before relying on the requested measurement setup.", "\nНЕ ГОТОВО: исправьте пункты ERROR, прежде чем полагаться на выбранную конфигурацию измерений."))
+			return errors.New(i18n.T(cmd.Context(), "measurement selftest failed", "самопроверка измерений завершилась ошибкой"))
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output selftest report as JSON")

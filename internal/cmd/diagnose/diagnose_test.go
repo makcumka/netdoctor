@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/maxim/netdoctor/internal/i18n"
 	"github.com/maxim/netdoctor/internal/mocks"
 	"github.com/maxim/netdoctor/pkg/models"
 )
@@ -26,10 +27,12 @@ type recordingReporter struct {
 	diagnosis     models.Diagnosis
 	json, verbose bool
 	err           error
+	lang          i18n.Language
 }
 
-func (r *recordingReporter) Report(_ context.Context, state *models.NetworkState, results []models.CheckResult, diagnosis models.Diagnosis, jsonOut, verbose bool) error {
+func (r *recordingReporter) Report(ctx context.Context, state *models.NetworkState, results []models.CheckResult, diagnosis models.Diagnosis, jsonOut, verbose bool) error {
 	r.called = true
+	r.lang = i18n.FromContext(ctx)
 	r.state = state
 	r.results = results
 	r.diagnosis = diagnosis
@@ -108,5 +111,41 @@ func TestDiagnoseCommandTimeoutCancelsCollection(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("timeout cancellation was unexpectedly slow: %v", time.Since(start))
+	}
+}
+
+func TestDiagnoseJSONForcesCanonicalEnglishContext(t *testing.T) {
+	collector := &mocks.MockCollector{State: models.NetworkState{}}
+	seenAnalyzerLang := i18n.Language("")
+	analyzer := analyzerFunc(func(ctx context.Context, state *models.NetworkState) []models.CheckResult {
+		seenAnalyzerLang = i18n.FromContext(ctx)
+		return nil
+	})
+	reporter := &recordingReporter{}
+	service := NewDiagnoseService(collector, analyzer, &mocks.MockEngine{}, reporter, discardLogger())
+	ruCtx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	if err := service.Execute(ruCtx, CommandOptions{JSON: true, Timeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if seenAnalyzerLang != i18n.English || reporter.lang != i18n.English {
+		t.Fatalf("JSON pipeline must be canonical English: analyzer=%q reporter=%q", seenAnalyzerLang, reporter.lang)
+	}
+}
+
+func TestDiagnoseTextPreservesRequestedRussianContext(t *testing.T) {
+	collector := &mocks.MockCollector{State: models.NetworkState{}}
+	seen := i18n.Language("")
+	analyzer := analyzerFunc(func(ctx context.Context, state *models.NetworkState) []models.CheckResult {
+		seen = i18n.FromContext(ctx)
+		return nil
+	})
+	reporter := &recordingReporter{}
+	service := NewDiagnoseService(collector, analyzer, &mocks.MockEngine{}, reporter, discardLogger())
+	ctx := i18n.WithLanguage(context.Background(), i18n.Russian)
+	if err := service.Execute(ctx, CommandOptions{Timeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if seen != i18n.Russian || reporter.lang != i18n.Russian {
+		t.Fatalf("text pipeline lost Russian context: analyzer=%q reporter=%q", seen, reporter.lang)
 	}
 }
