@@ -52,6 +52,26 @@ If `golangci-lint` is installed:
 golangci-lint run
 ```
 
+## Versioning and releases
+
+Build versions are derived from Git tags rather than hardcoded in the Makefile:
+
+```bash
+make version
+make build
+```
+
+On an exact `vMAJOR.MINOR.PATCH` tag, the binary reports that release version. Commits after a tag use a Git-derived development suffix. `VERSION=x.y.z make build` remains available as an explicit packaging override.
+
+After the `ci` workflow succeeds for the current `main` HEAD, `.github/workflows/version.yml` applies Conventional Commits semantics to commits since the latest release tag:
+
+- `fix:` / `perf:` → patch;
+- `feat:` → minor;
+- `type!:` or `BREAKING CHANGE:` → major;
+- `chore:`, `docs:`, `test:`, `ci:` and other non-release commit types do not create a version by themselves.
+
+A release-worthy change creates an annotated `vMAJOR.MINOR.PATCH` tag and a GitHub Release with generated notes, `netdoctor-linux-amd64`, and `SHA256SUMS`. The workflow refuses stale CI runs, so it never tags an older commit after `main` has moved forward.
+
 ## Usage
 
 Start with `selftest`. Ordinary diagnosis does not require elevated privileges on systems where the requested socket options are permitted. Packet capture via `--pcap-out` specifically requires `CAP_NET_RAW` or equivalent privileges.

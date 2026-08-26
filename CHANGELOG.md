@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added Git-tag-derived build versions and CI-gated automatic semantic versioning from Conventional Commits. Release-worthy `main` changes now create an annotated tag, generated GitHub Release notes, a Linux amd64 binary, and SHA256 checksums; stale CI runs are rejected.
+
 ## 0.2.0 — 2026-08-26
 
 Netdoctor 0.2.0 changes the project from heuristic censorship labeling toward conservative differential measurement.

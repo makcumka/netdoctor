@@ -1,0 +1,96 @@
+name: automatic-version
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: automatic-version-main
+  cancel-in-progress: false
+
+jobs:
+  tag-and-release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Refuse stale CI runs
+        id: freshness
+        shell: bash
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          git fetch origin main --tags --force
+          current=$(git rev-parse origin/main)
+          if [[ "$TESTED_SHA" != "$current" ]]; then
+            echo "Current main is $current; tested run was $TESTED_SHA. Skipping stale release."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Determine next semantic version
+        if: steps.freshness.outputs.current == 'true'
+        id: version
+        shell: bash
+        run: |
+          set +e
+          next=$(./scripts/next-version.sh 2>version-reason.txt)
+          rc=$?
+          set -e
+          if [[ $rc -eq 3 ]]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            cat version-reason.txt
+            exit 0
+          fi
+          if [[ $rc -ne 0 ]]; then
+            cat version-reason.txt >&2
+            exit "$rc"
+          fi
+          if git rev-parse "$next" >/dev/null 2>&1; then
+            echo "Tag $next already exists; nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "Next release: $next"
+
+      - name: Create annotated tag
+        if: steps.freshness.outputs.current == 'true' && steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Netdoctor $TAG"
+          git push origin "$TAG"
+
+      - name: Build release artifact
+        if: steps.freshness.outputs.current == 'true' && steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          VERSION="${TAG#v}" make build
+          mv netdoctor netdoctor-linux-amd64
+          sha256sum netdoctor-linux-amd64 > SHA256SUMS
+
+      - name: Create GitHub Release
+        if: steps.freshness.outputs.current == 'true' && steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release create "$TAG"             --verify-tag             --generate-notes             --title "Netdoctor $TAG"             netdoctor-linux-amd64 SHA256SUMS

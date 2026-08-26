@@ -28,8 +28,10 @@ jobs:
         run: go test -race ./...
       - name: Vet
         run: go vet ./...
+      - name: Versioning scripts
+        run: ./scripts/version_test.sh
       - name: Build
-        run: go build -o netdoctor ./cmd/netdoctor
+        run: make build
       - name: Shell syntax
         run: bash -n scripts/integration-netns.sh
       - name: Network namespace integration
